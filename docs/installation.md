@@ -127,6 +127,12 @@ nothing changes until zones are set up.
    check that the flow guard opens the priority valves first when all zones
    are satisfied (heating off on all zones is the quickest test).
 
+Optional, before setting up the zones: calibrate the 1-Wire sensors
+(System → 1-Wire bus → *Calibrate the temperature sensors*). Put all
+sensors into one glass of water, wait a few minutes, start a run of about
+10 minutes, check the proposed offsets (leave out sensors with a large
+spread) and apply them.
+
 What to check and report:
 - Mode *manual*: the valve target inputs become editable, the setpoint is
   locked; back to *control* the output continues without a jump.

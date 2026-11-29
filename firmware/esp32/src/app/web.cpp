@@ -637,6 +637,60 @@ bool argTemp(const char *name, float lo, float hi, float &out, String &err)
     return true;
 }
 
+/* 1-Wire calibration: POST action=start&minutes=N | stop; GET the statistics */
+void handleCalibrationPost()
+{
+    if (!authorized()) {
+        return;
+    }
+    String a = server.arg("action");
+    if (a == "start") {
+        long min = server.arg("minutes").toInt();
+        if (min < 1 || min > 120) {
+            reply(false, "minutes 1..120 required");
+            return;
+        }
+        sensorCalibrationStart(static_cast<uint32_t>(min) * 60u);
+        reply(true);
+    } else if (a == "stop") {
+        sensorCalibrationStop();
+        reply(true);
+    } else {
+        reply(false, "action start or stop required");
+    }
+}
+
+void handleCalibrationGet()
+{
+    if (!authorized()) {
+        return;
+    }
+    const vdm::SensorCalibration &c = sensorCalibration();
+    size_t cap = 512 + vdm::SensorCalibration::kMaxSensors * 192u;
+    DynamicJsonDocument doc(cap);
+    if (!docAllocated(doc, cap)) {
+        return;
+    }
+    static const char *const kStates[] = {"idle", "running", "done"};
+    doc["state"] = kStates[static_cast<uint8_t>(c.state())];
+    doc["elapsed_s"] = c.elapsedMs(millis()) / 1000u;
+    doc["duration_s"] = c.durationMs() / 1000u;
+    JsonArray a = doc.createNestedArray("sensors");
+    for (uint8_t i = 0; i < c.count(); i++) {
+        const vdm::SensorCalibration::Stat &s = c.stat(i);
+        JsonObject o = a.createNestedObject();
+        o["rom"] = romString(s.rom);
+        o["kind"] = s.kind;
+        o["samples"] = s.samples;
+        if (s.samples) {
+            o["mean"] = roundf(s.mean() * 1000.0f) / 1000.0f;
+            o["min"] = s.min;
+            o["max"] = s.max;
+        }
+    }
+    sendJson(doc);
+}
+
 /* setpoints, mode and on/off of one zone; all values are checked first */
 void handleZone()
 {
@@ -942,6 +996,8 @@ void webBegin()
     server.on("/", HTTP_GET, handleIndex);
     server.on("/api/state", HTTP_GET, handleState);
     server.on("/api/log", HTTP_GET, handleLog);
+    server.on("/api/onewire/calibration", HTTP_GET, handleCalibrationGet);
+    server.on("/api/onewire/calibration", HTTP_POST, handleCalibrationPost);
     server.on("/api/target", HTTP_POST, handleTarget);
     server.on("/api/calibrate", HTTP_POST, [] { handleMaskCommand(CommandType::Calibrate); });
     server.on("/api/detect", HTTP_POST, [] { handleMaskCommand(CommandType::Detect); });

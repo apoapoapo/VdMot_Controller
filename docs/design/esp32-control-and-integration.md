@@ -92,7 +92,19 @@ Each source has:
 click. Sources do not need to belong to a zone (e.g. the supply
 temperature).
 
-### 3.1 Stale values
+### 3.1 Calibration of 1-Wire sensors
+
+For the offsets of the 1-Wire sensors the web page has a calibration run
+(System → 1-Wire bus): all sensors lie together in a water bath, the
+ESP32 counts every new reading of every temperature sensor for the chosen
+time (min, max, mean; raw values without offsets). The page computes the
+reference – a temperature entered from a reference thermometer, or the
+mean of the selected sensors – and per sensor the offset `reference −
+mean`; sensors with a large spread can be left out of the mean. "Apply"
+writes the offsets into the 1-Wire sources; sensors that are no source yet
+get their offset when they are added.
+
+### 3.2 Stale values
 
 A value is stale if **no new value arrived** for `max_age_s`; for 1-Wire
 this means no successful read. Defaults:

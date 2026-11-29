@@ -31,6 +31,7 @@ struct RtcState {
 RTC_NOINIT_ATTR RtcState g_rtc;
 
 vdm::ControlEngine g_engine;
+vdm::SensorCalibration g_cal;
 vdm::Model &g_model = *new vdm::Model(); /* copy of the link model, large: heap */
 uint32_t g_last_tick = 0;
 bool g_kick = true;
@@ -165,6 +166,11 @@ void evaluate(uint32_t now)
     readModel(g_model, err, sizeof(err));
     g_engine.updateFromModel(g_model, now);
     g_engine.tick(now);
+    bool was_running = g_cal.state() == vdm::SensorCalibration::State::Running;
+    g_cal.update(g_model, now);
+    if (was_running && g_cal.state() == vdm::SensorCalibration::State::Done) {
+        espLog(VDM_LOG_INFO, "1-Wire calibration finished (%u sensors)", g_cal.count());
+    }
 }
 
 } // namespace
@@ -193,6 +199,25 @@ void controlReconfigure()
 void controlMqtt(const char *topic, const char *payload, size_t len)
 {
     g_engine.onMqtt(topic, payload, len, millis());
+}
+
+const vdm::SensorCalibration &sensorCalibration()
+{
+    return g_cal;
+}
+
+void sensorCalibrationStart(uint32_t duration_s)
+{
+    char err[8];
+    readModel(g_model, err, sizeof(err));
+    g_cal.start(g_model, millis(), duration_s * 1000u);
+    espLog(VDM_LOG_INFO, "1-Wire calibration started: %u sensors, %lu min", g_cal.count(),
+           static_cast<unsigned long>(duration_s / 60u));
+}
+
+void sensorCalibrationStop()
+{
+    g_cal.stop(millis());
 }
 
 void controlKick()

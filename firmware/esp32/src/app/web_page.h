@@ -153,7 +153,17 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 <div class="row"><span id="prev" class="mut"></span><button id="rb" onclick="if(confirm('Start the previous ESP32 firmware (e.g. the legacy 1.x)?'))act('esp/rollback')">Start previous ESP32 firmware</button></div></section>
 <section><h2>1-Wire bus</h2><div class="row"><button onclick="act('scan')">Search bus</button><span id="scan" class="mut"></span></div>
 <table><thead><tr><th>ROM id</th><th>Type</th><th class="num">Value</th><th>Status</th><th class="num">Age s</th><th>Source</th></tr></thead>
-<tbody id="sensors"></tbody></table></section>
+<tbody id="sensors"></tbody></table>
+<details class="exp" id="calbox"><summary>Calibrate the temperature sensors (water bath)</summary>
+<p class="intro">Put all sensors together into a glass of water and wait a few minutes until they have its temperature, then start. The ESP32 collects every reading of every sensor for the chosen time (the page may be closed meanwhile) and proposes an offset per sensor: the reference minus the sensor's mean. Reference: a temperature you measured with a good thermometer, or empty = the mean of all selected sensors. More readings with a shorter 1-Wire interval (STM32 settings).</p>
+<div class="row">Duration <input type=number id=calmin min=1 max=120 value=10> min
+<button onclick="calStart()">Start</button><button onclick="calStop()">Stop</button>
+Reference <input type=number id=calref step=0.01 placeholder="mean" oninput="renderCal()"> °C <span id=calst class=mut></span></div>
+<table><thead><tr><th title="used for the mean (reference)">Use</th><th>ROM id</th><th>Source</th><th class="num">Readings</th><th class="num">Mean °C</th>
+<th class="num" title="max − min during the run">Spread K</th><th class="num">Offset now</th><th class="num">New offset</th><th class="num" title="mean + new offset">Corrected °C</th></tr></thead>
+<tbody id="calt"></tbody></table>
+<div class="row"><button class="p" id=calapply onclick="calApply()" disabled>Apply offsets</button>
+<span class=mut>Writes the new offsets into the temperature sources; sensors that are no source yet get theirs when added.</span></div></details></section>
 <section><h2>Diagnostics</h2>
 <div class="row">ESP32 memory used <progress id="heapbar" max="100" value="0"></progress><span id="heaptxt" class="mut"></span></div>
 <div class="grid" id="diag"></div>
@@ -212,7 +222,7 @@ document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttr
 window.addEventListener('hashchange',tab);tab();
 const DONE={'stm32/reset':'Restart sent – the STM32 restarts (see boot # and log)','stm32/hardreset':'Reset pulse sent – only reaches the STM32 with jumper X20',
 calibrate:'Calibration scheduled',detect:'Detection scheduled',stop:'Stop sent',scan:'Bus search started',target:'Target sent',zone:'Zone changed',
-'config/system':'System settings saved','config/motor':'Motor parameters saved','config/channels':'Channels saved',reboot:'ESP32 restarts…','link/pause':'Link pause changed','esp/rollback':'Starting the previous firmware…'};
+'config/system':'System settings saved','config/motor':'Motor parameters saved','config/channels':'Channels saved',reboot:'ESP32 restarts…','link/pause':'Link pause changed','onewire/calibration':'Calibration changed','esp/rollback':'Starting the previous firmware…'};
 async function req(path,opt){let j;const c=new AbortController();const t=setTimeout(()=>c.abort(),8000);
 try{const r=await fetch('/api/'+path,Object.assign({method:'POST',signal:c.signal},opt));j=await r.json().catch(()=>({ok:false,error:'HTTP '+r.status}))}
 catch(e){j={ok:false,error:c.signal.aborted?'no answer from the ESP32':'ESP32 not reachable'}}finally{clearTimeout(t)}return j}
@@ -309,7 +319,29 @@ function renderSources(){$('esources').innerHTML=ED.sources.map((s,i)=>{const m=
 <td><button onclick="collectSources();ED.sources.splice(${i},1);renderSources()">Delete</button></td></tr>`}).join('')||'<tr><td colspan=11 class=mut>No sources</td></tr>';renderUnused()}
 function collectSources(){document.querySelectorAll('#esources tr[data-i]').forEach(tr=>Object.assign(ED.sources[tr.dataset.i],rowVals(tr)))}
 function addSource(type,rom){collectSources();ED.sources.push(type==='mqtt'?{name:'MQTT '+(ED.sources.length+1),type,topic:'',field:'',offset:0,max_age_s:3600}
-:{name:'Sensor '+rom.slice(-5),type,rom,offset:0,max_age_s:300});renderSources()}
+:{name:'Sensor '+rom.slice(-5),type,rom,offset:calPending[rom]??0,max_age_s:300});renderSources()}
+/* ---------------- 1-Wire calibration ---------------- */
+let CAL=null;const calExcl=new Set(),calPending={};
+async function loadCal(){const r=await fetch('/api/onewire/calibration').catch(()=>null);if(!r||!r.ok)return;CAL=await r.json();renderCal()}
+function calStart(){const f=new FormData();f.append('action','start');f.append('minutes',$('calmin').value);calExcl.clear();post('onewire/calibration',f).then(loadCal)}
+function calStop(){const f=new FormData();f.append('action','stop');post('onewire/calibration',f).then(loadCal)}
+function calRef(){const v=$('calref').value;if(v!=='')return Number(v);const m=CAL.sensors.filter(s=>s.samples&&!calExcl.has(s.rom)).map(s=>s.mean);
+return m.length?m.reduce((a,b)=>a+b,0)/m.length:null}
+const calOff=(ref,s)=>Math.round((ref-s.mean)*100)/100;
+function calToggle(rom,on){if(on)calExcl.delete(rom);else calExcl.add(rom);renderCal()}
+function renderCal(){if(!CAL||!CFG)return;const ref=calRef();
+$('calst').textContent=CAL.state==='running'?`running: ${Math.floor(CAL.elapsed_s/60)} of ${CAL.duration_s/60} min`:CAL.state==='done'?`done after ${Math.round(CAL.elapsed_s/60)} min`+(ref!==null?` · reference ${ref.toFixed(2)} °C`:''):'';
+const src=rom=>CFG.sources.find(x=>x.type==='onewire'&&x.rom===rom);
+$('calt').innerHTML=CAL.sensors.map(s=>{const q=src(s.rom),ok=s.samples&&ref!==null,o=ok?calOff(ref,s):null;return `<tr><td><input type=checkbox${calExcl.has(s.rom)?'':' checked'} onchange="calToggle('${s.rom}',this.checked)"></td>
+<td>${s.rom}</td><td>${esc(q?q.name:'')}</td><td class=num>${s.samples}</td><td class=num>${s.samples?s.mean.toFixed(3):'–'}</td>
+<td class="num ${s.samples&&s.max-s.min>0.3?'warn':''}">${s.samples?(s.max-s.min).toFixed(2):'–'}</td><td class=num>${q?Number(q.offset).toFixed(2):'–'}</td>
+<td class="num ${o!==null&&Math.abs(o)>10?'bad':''}">${o===null?'–':o.toFixed(2)}</td><td class=num>${o===null?'–':(s.mean+o).toFixed(2)}</td></tr>`}).join('')||'<tr><td colspan=9 class=mut>No run yet</td></tr>';
+$('calapply').disabled=!(CAL.state==='done'&&ref!==null)}
+function calApply(){const ref=calRef();collectSources();let n=0,later=0,skip=0;
+CAL.sensors.forEach(s=>{if(!s.samples)return;const o=calOff(ref,s);if(Math.abs(o)>10){skip++;return}
+const q=ED.sources.find(x=>x.type==='onewire'&&x.rom===s.rom);if(q){q.offset=o;n++}else{calPending[s.rom]=o;later++}});
+if(!confirm(`Set the offsets of ${n} temperature sources?`+(later?` ${later} sensor(s) are no source yet and get their offset when added.`:'')+(skip?` ${skip} offset(s) above 10 K are skipped.`:'')))return;
+saveSection('sources',ED.sources.map(s=>{const o=Object.assign({},s);if(!o.id)delete o.id;return o}),'Offsets saved')}
 function saveSources(){collectSources();saveSection('sources',ED.sources.map(s=>{const o=Object.assign({},s);if(!o.id)delete o.id;return o}),'Sources saved')}
 const isTemp=k=>k===1||k===4;
 function renderUnused(){if(!lastState||!CFG)return;const used=new Set(ED.sources.filter(s=>s.type==='onewire').map(s=>s.rom));
@@ -395,7 +427,7 @@ if(ask)$('upd').textContent='Press the RESET button on the STM32 (BlackPill) now
 const e=s.esp;if(e.heap_size){const used=100-e.heap*100/e.heap_size,peak=100-e.heap_min*100/e.heap_size;$('heapbar').value=used;
 $('heaptxt').textContent=`${used.toFixed(0)} % (${(e.heap/1024).toFixed(0)} of ${(e.heap_size/1024).toFixed(0)} kB free) · peak ${peak.toFixed(0)} % · largest free block ${(e.heap_block/1024).toFixed(0)} kB`}
 const d=Object.assign({},s.link.stats,s.diag||{});$('diag').innerHTML=Object.entries(d).map(([k,v])=>`<span>${esc(k)}: <b>${esc(v)}</b></span>`).join('');
-lastUptime=s.esp.uptime_s;if(location.hash==='#sys')loadLog()}
+lastUptime=s.esp.uptime_s;if(location.hash==='#sys'){loadLog();if($('calbox').open||(CAL&&CAL.state==='running'))loadCal()}}
 /* the log has its own request, only while the System tab is open */
 let lastUptime=0;
 async function loadLog(){let l;try{const r=await fetch('/api/log');if(!r.ok)return;l=await r.json()}catch(e){return}

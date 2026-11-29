@@ -9,6 +9,7 @@
 #pragma once
 
 #include "core/control.h"
+#include "core/sensor_calibration.h"
 
 namespace app
 {
@@ -28,5 +29,10 @@ void controlMqtt(const char *topic, const char *payload, size_t len);
 
 /* evaluates and sends right away instead of waiting for the next tick */
 void controlKick();
+
+/* 1-Wire sensor calibration (water bath), fed with the link model */
+const vdm::SensorCalibration &sensorCalibration();
+void sensorCalibrationStart(uint32_t duration_s);
+void sensorCalibrationStop();
 
 } // namespace app
