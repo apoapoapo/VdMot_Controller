@@ -675,6 +675,7 @@ void handleCalibrationGet()
     doc["state"] = kStates[static_cast<uint8_t>(c.state())];
     doc["elapsed_s"] = c.elapsedMs(millis()) / 1000u;
     doc["duration_s"] = c.durationMs() / 1000u;
+    doc["cycles"] = c.cycles();
     JsonArray a = doc.createNestedArray("sensors");
     for (uint8_t i = 0; i < c.count(); i++) {
         const vdm::SensorCalibration::Stat &s = c.stat(i);
@@ -686,6 +687,10 @@ void handleCalibrationGet()
             o["mean"] = roundf(s.mean() * 1000.0f) / 1000.0f;
             o["min"] = s.min;
             o["max"] = s.max;
+        }
+        o["dev_samples"] = s.dev_samples;
+        if (s.dev_samples) {
+            o["dev"] = roundf(s.deviation() * 1000.0f) / 1000.0f;
         }
     }
     sendJson(doc);

@@ -155,12 +155,12 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 <table><thead><tr><th>ROM id</th><th>Type</th><th class="num">Value</th><th>Status</th><th class="num">Age s</th><th>Source</th></tr></thead>
 <tbody id="sensors"></tbody></table>
 <details class="exp" id="calbox"><summary>Calibrate the temperature sensors (water bath)</summary>
-<p class="intro">Put all sensors together into a glass of water and wait a few minutes until they have its temperature, then start. The ESP32 collects every reading of every sensor for the chosen time (the page may be closed meanwhile) and proposes an offset per sensor: the reference minus the sensor's mean. Reference: a temperature you measured with a good thermometer, or empty = the mean of all selected sensors. More readings with a shorter 1-Wire interval (STM32 settings).</p>
+<p class="intro">Put all sensors together into a glass of water and wait a few minutes until they have its temperature, then start. The ESP32 collects every reading of every sensor for the chosen time (the page may be closed meanwhile); the 1-Wire interval is 5 s during the run and set back afterwards. Without a reference the sensors are matched to each other: per measurement cycle the median of all sensors is taken, the new offset is minus the sensor's mean deviation from it (a slowly changing water temperature or a missed reading does not matter). With a reference (a good thermometer, or ice water: 0 °C) the offset is the reference minus the sensor's mean; keep the water temperature steady then. Only the checked sensors are written.</p>
 <div class="row">Duration <input type=number id=calmin min=1 max=120 value=10> min
 <button onclick="calStart()">Start</button><button onclick="calStop()">Stop</button>
 Reference <input type=number id=calref step=0.01 placeholder="mean" oninput="renderCal()"> °C <span id=calst class=mut></span></div>
-<table><thead><tr><th title="used for the mean (reference)">Use</th><th>ROM id</th><th>Source</th><th class="num">Readings</th><th class="num">Mean °C</th>
-<th class="num" title="max − min during the run">Spread K</th><th class="num">Offset now</th><th class="num">New offset</th><th class="num" title="mean + new offset">Corrected °C</th></tr></thead>
+<table><thead><tr><th title="write the new offset of this sensor">Apply</th><th>ROM id</th><th>Source</th><th class="num">Readings</th><th class="num">Mean °C</th>
+<th class="num" title="max − min during the run">Spread K</th><th class="num" title="mean deviation from the median of all sensors per cycle">Deviation K</th><th class="num">Offset now</th><th class="num">New offset</th><th class="num" title="mean + new offset">Corrected °C</th></tr></thead>
 <tbody id="calt"></tbody></table>
 <div class="row"><button class="p" id=calapply onclick="calApply()" disabled>Apply offsets</button>
 <span class=mut>Writes the new offsets into the temperature sources; sensors that are no source yet get theirs when added.</span></div></details></section>
@@ -325,20 +325,20 @@ let CAL=null;const calExcl=new Set(),calPending={};
 async function loadCal(){const r=await fetch('/api/onewire/calibration').catch(()=>null);if(!r||!r.ok)return;CAL=await r.json();renderCal()}
 function calStart(){const f=new FormData();f.append('action','start');f.append('minutes',$('calmin').value);calExcl.clear();post('onewire/calibration',f).then(loadCal)}
 function calStop(){const f=new FormData();f.append('action','stop');post('onewire/calibration',f).then(loadCal)}
-function calRef(){const v=$('calref').value;if(v!=='')return Number(v);const m=CAL.sensors.filter(s=>s.samples&&!calExcl.has(s.rom)).map(s=>s.mean);
-return m.length?m.reduce((a,b)=>a+b,0)/m.length:null}
-const calOff=(ref,s)=>Math.round((ref-s.mean)*100)/100;
+function calRef(){const v=$('calref').value;return v===''?null:Number(v)}
+/* new offset: reference - mean, or without reference -deviation from the median */
+function calOff(ref,s){if(!s.samples)return null;const o=ref!==null?ref-s.mean:s.dev_samples?-s.dev:null;return o===null?null:Math.round(o*100)/100}
 function calToggle(rom,on){if(on)calExcl.delete(rom);else calExcl.add(rom);renderCal()}
 function renderCal(){if(!CAL||!CFG)return;const ref=calRef();
-$('calst').textContent=CAL.state==='running'?`running: ${Math.floor(CAL.elapsed_s/60)} of ${CAL.duration_s/60} min`:CAL.state==='done'?`done after ${Math.round(CAL.elapsed_s/60)} min`+(ref!==null?` · reference ${ref.toFixed(2)} °C`:''):'';
+$('calst').textContent=(CAL.state==='running'?`running: ${Math.floor(CAL.elapsed_s/60)} of ${CAL.duration_s/60} min`:CAL.state==='done'?`done after ${Math.round(CAL.elapsed_s/60)} min`:'')+(CAL.state!=='idle'?` · ${CAL.cycles} cycles`+(ref===null?' · offsets relative to the median':` · reference ${ref.toFixed(2)} °C`):'');
 const src=rom=>CFG.sources.find(x=>x.type==='onewire'&&x.rom===rom);
-$('calt').innerHTML=CAL.sensors.map(s=>{const q=src(s.rom),ok=s.samples&&ref!==null,o=ok?calOff(ref,s):null;return `<tr><td><input type=checkbox${calExcl.has(s.rom)?'':' checked'} onchange="calToggle('${s.rom}',this.checked)"></td>
+$('calt').innerHTML=CAL.sensors.map(s=>{const q=src(s.rom),o=calOff(ref,s);return `<tr><td><input type=checkbox${calExcl.has(s.rom)?'':' checked'} onchange="calToggle('${s.rom}',this.checked)"></td>
 <td>${s.rom}</td><td>${esc(q?q.name:'')}</td><td class=num>${s.samples}</td><td class=num>${s.samples?s.mean.toFixed(3):'–'}</td>
-<td class="num ${s.samples&&s.max-s.min>0.3?'warn':''}">${s.samples?(s.max-s.min).toFixed(2):'–'}</td><td class=num>${q?Number(q.offset).toFixed(2):'–'}</td>
-<td class="num ${o!==null&&Math.abs(o)>10?'bad':''}">${o===null?'–':o.toFixed(2)}</td><td class=num>${o===null?'–':(s.mean+o).toFixed(2)}</td></tr>`}).join('')||'<tr><td colspan=9 class=mut>No run yet</td></tr>';
-$('calapply').disabled=!(CAL.state==='done'&&ref!==null)}
+<td class="num ${s.samples&&s.max-s.min>0.3&&ref!==null?'warn':''}">${s.samples?(s.max-s.min).toFixed(2):'–'}</td><td class=num>${s.dev_samples?s.dev.toFixed(3):'–'}</td><td class=num>${q?Number(q.offset).toFixed(2):'–'}</td>
+<td class="num ${o!==null&&Math.abs(o)>10?'bad':''}">${o===null?'–':o.toFixed(2)}</td><td class=num>${o===null?'–':(s.mean+o).toFixed(2)}</td></tr>`}).join('')||'<tr><td colspan=10 class=mut>No run yet</td></tr>';
+$('calapply').disabled=!(CAL.state==='done'&&CAL.sensors.some(s=>!calExcl.has(s.rom)&&calOff(ref,s)!==null))}
 function calApply(){const ref=calRef();collectSources();let n=0,later=0,skip=0;
-CAL.sensors.forEach(s=>{if(!s.samples)return;const o=calOff(ref,s);if(Math.abs(o)>10){skip++;return}
+CAL.sensors.forEach(s=>{if(calExcl.has(s.rom))return;const o=calOff(ref,s);if(o===null)return;if(Math.abs(o)>10){skip++;return}
 const q=ED.sources.find(x=>x.type==='onewire'&&x.rom===s.rom);if(q){q.offset=o;n++}else{calPending[s.rom]=o;later++}});
 if(!confirm(`Set the offsets of ${n} temperature sources?`+(later?` ${later} sensor(s) are no source yet and get their offset when added.`:'')+(skip?` ${skip} offset(s) above 10 K are skipped.`:'')))return;
 saveSection('sources',ED.sources.map(s=>{const o=Object.assign({},s);if(!o.id)delete o.id;return o}),'Offsets saved')}

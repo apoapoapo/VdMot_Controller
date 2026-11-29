@@ -107,10 +107,41 @@ void test_failed_readings_and_stop()
     TEST_ASSERT_EQUAL(1, cal.stat(0).samples);
 }
 
+void test_deviation_from_cycle_median_with_drift()
+{
+    /* three sensors with errors +0.2, 0 and -0.1 K; the water warms up by
+     * 1 K during the run; sensor 3 misses every second reading */
+    sensor(0, 1, VDM_SENSOR_TEMP_DS18B20, 0, 0xFFFF);
+    sensor(1, 2, VDM_SENSOR_TEMP_DS18B20, 0, 0xFFFF);
+    sensor(2, 3, VDM_SENSOR_TEMP_DS18B20, 0, 0xFFFF);
+    SensorCalibration cal;
+    cal.start(model, 1000, 600000);
+    const float err[3] = {0.2f, 0.0f, -0.1f};
+    for (int c = 0; c < 60; c++) {
+        uint32_t t = 5000 + c * 10000;
+        float water = 20.0f + c / 60.0f;
+        for (int i = 0; i < 3; i++) {
+            model.sensors[i].value = static_cast<int32_t>((water + err[i]) * 1000.0f);
+            /* sensor 3 keeps its older reading every second cycle */
+            model.sensors[i].age_s = (i == 2 && c % 2) ? 10 : 0;
+        }
+        model.sensors_ms = t;
+        cal.update(model, t);
+        cal.update(model, t + 1000);
+    }
+    cal.stop(700000);
+    TEST_ASSERT_TRUE(cal.cycles() >= 59);
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.2f, cal.stat(0).deviation());
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.0f, cal.stat(1).deviation());
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, -0.1f, cal.stat(2).deviation());
+    TEST_ASSERT_EQUAL(30, cal.stat(2).samples);
+}
+
 int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_collects_each_reading_once);
     RUN_TEST(test_failed_readings_and_stop);
+    RUN_TEST(test_deviation_from_cycle_median_with_drift);
     return UNITY_END();
 }

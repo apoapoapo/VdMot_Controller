@@ -2,10 +2,17 @@
  * SensorCalibration - collects the readings of all 1-Wire temperature
  * sensors for a while, e.g. while they lie together in a water bath.
  *
- * Every new reading of a sensor (one per measurement cycle of the STM32)
- * is added once. The statistics are raw values (without offsets); the web
- * page computes the reference (a given temperature or the mean of the
- * selected sensors) and the offsets from them.
+ * Every new reading of a sensor is counted once (absolute statistics).
+ * The STM32 starts the conversion of all sensors at the same time, so the
+ * readings of one measurement cycle belong together: per cycle the median
+ * of all sensors (each corrected by its deviation so far) is taken and
+ * every sensor's deviation from it is averaged. This relative result does
+ * not depend on the water temperature drifting during the run, and a
+ * single outlier or a missed reading does not shift it.
+ *
+ * All values are raw (without offsets). The web page computes the offsets:
+ * -deviation (relative to the other sensors), or reference - mean when a
+ * reference temperature is given.
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -22,6 +29,8 @@ class SensorCalibration
 {
   public:
     static constexpr uint8_t kMaxSensors = 32;
+    /* readings closer together than this belong to the same cycle */
+    static constexpr uint32_t kCycleGapMs = 2500;
 
     enum class State : uint8_t { Idle, Running, Done };
 
@@ -33,10 +42,16 @@ class SensorCalibration
         float min;
         float max;
         uint32_t last_read_ms; /* ESP time of the last counted reading */
+        uint16_t dev_samples;  /* cycles with at least one other sensor */
+        float dev_sum;         /* sum of (reading - cycle median) */
 
         float mean() const
         {
             return samples ? sum / static_cast<float>(samples) : 0.0f;
+        }
+        float deviation() const
+        {
+            return dev_samples ? dev_sum / static_cast<float>(dev_samples) : 0.0f;
         }
     };
 
@@ -63,14 +78,27 @@ class SensorCalibration
     {
         return stat_[i];
     }
+    uint16_t cycles() const
+    {
+        return cycles_;
+    }
 
   private:
+    void closeCycle();
+
     State state_ = State::Idle;
     uint32_t start_ms_ = 0;
     uint32_t end_ms_ = 0;
     uint32_t duration_ms_ = 0;
     uint8_t count_ = 0;
     Stat stat_[kMaxSensors] = {};
+
+    /* readings of the open cycle */
+    bool in_cycle_[kMaxSensors] = {};
+    float cycle_value_[kMaxSensors] = {};
+    uint32_t cycle_ms_ = 0;
+    bool cycle_open_ = false;
+    uint16_t cycles_ = 0;
 };
 
 } // namespace vdm

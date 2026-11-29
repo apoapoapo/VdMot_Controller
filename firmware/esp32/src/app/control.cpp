@@ -19,12 +19,15 @@ namespace
 
 constexpr uint32_t kTickMs = 1000;
 constexpr uint32_t kFailsafeSyncMs = 30000;
-constexpr uint32_t kRtcMagic = 0x56444d32; /* "VDM2" */
+constexpr uint32_t kRtcMagic = 0x56444d33; /* "VDM3" (layout 3) */
+/* 1-Wire interval during a sensor calibration: the STM32's minimum */
+constexpr uint16_t kCalibrationIntervalS = 5;
 
 struct RtcState {
     uint32_t magic;
     uint8_t count;
     vdm::PiSnapshot snaps[vdm::kMaxZones];
+    uint16_t interval_restore; /* 1-Wire interval to restore after a calibration, 0: none */
     uint16_t crc;
 };
 
@@ -32,6 +35,7 @@ RTC_NOINIT_ATTR RtcState g_rtc;
 
 vdm::ControlEngine g_engine;
 vdm::SensorCalibration g_cal;
+uint16_t g_interval_restore = 0;         /* see RtcState */
 vdm::Model &g_model = *new vdm::Model(); /* copy of the link model, large: heap */
 uint32_t g_last_tick = 0;
 bool g_kick = true;
@@ -54,6 +58,7 @@ void saveRtc()
     memset(&s, 0, sizeof(s));
     s.magic = kRtcMagic;
     s.count = g_engine.snapshot(s.snaps, vdm::kMaxZones);
+    s.interval_restore = g_interval_restore;
     g_rtc = s;
     g_rtc.crc = rtcCrc();
 }
@@ -63,6 +68,7 @@ void restoreRtc()
     if (g_rtc.magic != kRtcMagic || g_rtc.count > vdm::kMaxZones || g_rtc.crc != rtcCrc()) {
         return;
     }
+    g_interval_restore = g_rtc.interval_restore; /* calibration interrupted by the restart */
     for (uint8_t i = 0; i < g_rtc.count; i++) {
         g_rtc.snaps[i].zone_id[vdm::kIdSize - 1] = '\0';
     }
@@ -141,22 +147,45 @@ void sendTargets()
     g_sent_valid |= cmd.mask;
 }
 
-/* the STM32 uses the same fallback position when the ESP32 is gone */
-void syncFailsafe(uint32_t now)
+/* Settings the ESP32 keeps on the STM32, in one message so they do not
+ * overwrite each other: the failsafe position follows the fallback
+ * position; the 1-Wire interval is the minimum during a sensor
+ * calibration and restored afterwards (also after an ESP32 restart). */
+void syncSystemConfig(uint32_t now)
 {
-    uint16_t want = static_cast<uint16_t>(config().flow.fallback_pct * 10u);
-    if (!g_model.sys_valid || g_model.state != vdm::LinkState::Connected ||
-        g_model.sys.failsafe_pos == want || now - g_last_failsafe_sync < kFailsafeSyncMs) {
+    if (!g_model.sys_valid || g_model.state != vdm::LinkState::Connected) {
+        return;
+    }
+    vdm_system_config_t want = g_model.sys;
+    want.failsafe_pos = static_cast<uint16_t>(config().flow.fallback_pct * 10u);
+    bool running = g_cal.state() == vdm::SensorCalibration::State::Running;
+    if (running) {
+        want.sensor_interval_s = kCalibrationIntervalS;
+    } else if (g_interval_restore != 0) {
+        want.sensor_interval_s = g_interval_restore;
+        if (g_model.sys.sensor_interval_s == g_interval_restore) {
+            g_interval_restore = 0; /* restored */
+        }
+    }
+    bool fs = want.failsafe_pos != g_model.sys.failsafe_pos;
+    bool iv = want.sensor_interval_s != g_model.sys.sensor_interval_s;
+    if ((!fs && !iv) || now - g_last_failsafe_sync < kFailsafeSyncMs) {
         return;
     }
     g_last_failsafe_sync = now;
     Command cmd{};
     cmd.type = CommandType::SetSystemConfig;
-    cmd.sys = g_model.sys;
-    cmd.sys.failsafe_pos = want;
-    if (sendCommand(cmd)) {
+    cmd.sys = want;
+    if (!sendCommand(cmd)) {
+        return;
+    }
+    if (fs) {
         espLog(VDM_LOG_INFO, "STM32 failsafe position set to the fallback position %u %%",
                config().flow.fallback_pct);
+    }
+    if (iv) {
+        espLog(VDM_LOG_INFO, "STM32 1-Wire interval set to %u s%s", want.sensor_interval_s,
+               running ? " for the calibration" : " (restored)");
     }
 }
 
@@ -211,6 +240,13 @@ void sensorCalibrationStart(uint32_t duration_s)
     char err[8];
     readModel(g_model, err, sizeof(err));
     g_cal.start(g_model, millis(), duration_s * 1000u);
+    /* faster 1-Wire readings during the run, the old interval is restored */
+    if (g_model.sys_valid && g_interval_restore == 0 &&
+        g_model.sys.sensor_interval_s > kCalibrationIntervalS) {
+        g_interval_restore = g_model.sys.sensor_interval_s;
+    }
+    g_last_failsafe_sync = 0;
+    g_kick = true;
     espLog(VDM_LOG_INFO, "1-Wire calibration started: %u sensors, %lu min", g_cal.count(),
            static_cast<unsigned long>(duration_s / 60u));
 }
@@ -218,6 +254,8 @@ void sensorCalibrationStart(uint32_t duration_s)
 void sensorCalibrationStop()
 {
     g_cal.stop(millis());
+    g_last_failsafe_sync = 0; /* restore the interval at once */
+    g_kick = true;
 }
 
 void controlKick()
@@ -235,7 +273,7 @@ void controlLoop()
     g_last_tick = now;
     evaluate(now);
     sendTargets();
-    syncFailsafe(now);
+    syncSystemConfig(now);
     logChanges();
     saveRtc();
 }

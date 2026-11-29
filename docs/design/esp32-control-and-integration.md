@@ -97,12 +97,27 @@ temperature).
 For the offsets of the 1-Wire sensors the web page has a calibration run
 (System → 1-Wire bus): all sensors lie together in a water bath, the
 ESP32 counts every new reading of every temperature sensor for the chosen
-time (min, max, mean; raw values without offsets). The page computes the
-reference – a temperature entered from a reference thermometer, or the
-mean of the selected sensors – and per sensor the offset `reference −
-mean`; sensors with a large spread can be left out of the mean. "Apply"
-writes the offsets into the 1-Wire sources; sensors that are no source yet
-get their offset when they are added.
+time (min, max, mean; raw values without offsets). During the run the
+STM32's 1-Wire interval is set to 5 s; the previous interval is kept in
+RTC RAM and set back when the run ends, also after an ESP32 restart in
+between. The interval and the failsafe position are sent in one
+`SetSystemConfig`, so they do not overwrite each other.
+
+The STM32 converts all sensors at the same time, so readings less than
+2.5 s apart form one measurement cycle. Per cycle the ESP32 takes the
+median of all sensors (each corrected by its deviation so far, so a sensor
+that misses a cycle does not shift it) and adds every sensor's difference
+to it. The mean of these differences is the sensor's *deviation*; it does
+not depend on the water temperature drifting during the run.
+
+The page proposes per sensor:
+- without a reference: offset `−deviation` (the sensors are matched to
+  each other);
+- with a reference temperature (reference thermometer, or ice water at
+  0 °C): offset `reference − mean`; the water has to stay steady.
+
+"Apply" writes the offsets of the checked sensors into the 1-Wire sources;
+sensors that are no source yet get their offset when they are added.
 
 ### 3.2 Stale values
 

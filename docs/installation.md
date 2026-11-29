@@ -130,8 +130,11 @@ nothing changes until zones are set up.
 Optional, before setting up the zones: calibrate the 1-Wire sensors
 (System → 1-Wire bus → *Calibrate the temperature sensors*). Put all
 sensors into one glass of water, wait a few minutes, start a run of about
-10 minutes, check the proposed offsets (leave out sensors with a large
-spread) and apply them.
+10 minutes (the 1-Wire interval is 5 s meanwhile and set back
+afterwards), check the proposed offsets and apply them; uncheck sensors
+that should keep their offset. Without a reference the sensors are matched
+to each other; for absolute values enter a reference temperature (e.g.
+ice water, 0 °C).
 
 What to check and report:
 - Mode *manual*: the valve target inputs become editable, the setpoint is
