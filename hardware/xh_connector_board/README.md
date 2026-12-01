@@ -1,7 +1,8 @@
 # XH connector board and enclosure
 
-A small perfboard (20 x 80 mm) that distributes a 3-wire bus to eight 3-pin
-JST XH connectors, plus a 3D-printable enclosure for it.
+A small perfboard (20 x 80 mm) that distributes a 1-Wire bus (temperature
+sensors) to eight 3-pin JST XH connectors, plus a 3D-printable enclosure for
+it.
 
 ## Board
 
@@ -14,7 +15,15 @@ JST XH connectors, plus a 3D-printable enclosure for it.
   after connector 7.
 - On the bottom side three wires connect the same pin of all connectors (all
   connectors in parallel).
-- One resistor between the two outer rails, between connector 7 and 8.
+- One resistor between connector 7 and 8: the 1-Wire pull-up, needed only
+  when the board is connected directly to an ESP. It must go between the data
+  rail and the supply of the bus (3.3 V on an ESP). The drawing shows it
+  between the outer rails, as read from photos of the prototype; check it
+  against the pinout of your connectors.
+- On the VdMot_Controller (C2/C3) the pull-up is not needed: the 1-Wire
+  terminal X18 already has one on the board (R39, 4k7 to 5 V). A second one in
+  parallel still works, but loads the bus unnecessarily. X18 pinout: 1 = 5 V
+  (OWPWR), 2 = data (OWDATA), 3 = GND.
 - Measured: housing of connector 1 starts 9.5 mm from the pad end, housing of
   connector 8 ends 3.5-3.7 mm from the other end.
 

@@ -19,7 +19,8 @@ import xh_box as b  # noqa: E402
 
 GRID_X0 = b.conn_x(0) - b.FIRST_CONN_COL * b.PITCH  # x of hole column A
 PIN_ROWS = [b.CONN_ROW - 1, b.CONN_ROW, b.CONN_ROW + 1]  # rows 02..04
-# Resistor between the two outer rails: (column, row) of both leads, 0-based.
+# Optional 1-Wire pull-up (only for direct use on an ESP): (column, row) of both
+# leads, 0-based, as read from photos of the prototype.
 RESISTOR = ((b.FIRST_CONN_COL + 20, PIN_ROWS[2]), (b.FIRST_CONN_COL + 22, PIN_ROWS[0]))
 
 BOARD_C = "#2e7d4f"
@@ -73,7 +74,7 @@ def main():
     (c0, r0), (c1, r1) = RESISTOR
     (x0, y0), (x1, y1) = hole(c0, r0), hole(c1, r1)
     top.plot([x0, x1], [y0, y1], color="#3b6fd1", lw=3, solid_capstyle="round")
-    top.text((x0 + x1) / 2 + 1.2, (y0 + y1) / 2, "R", fontsize=8, va="center")
+    top.text((x0 + x1) / 2, -0.8, "R: optional pull-up", fontsize=7, ha="center", va="top")
     for r, name in zip((0, 5), ("01", "06")):
         top.text(-1.2, hole(0, r)[1], name, ha="right", va="center", fontsize=7)
     dim(top, 0, b.BOARD_L, -6.5, f"{b.BOARD_L} mm", offset=0.6)
