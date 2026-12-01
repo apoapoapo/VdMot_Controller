@@ -13,7 +13,8 @@ Parts:
   base          tray, board rests on a ledge, magnet pockets + screw holes in the end blocks
   base_tabs     same with screw tabs at both ends (wall mounting)
   lid_slot      lid with one long opening over all connectors (fits any layout)
-  lid_cutouts   lid with openings only over the connectors (needs CONN_COLS to be right)
+  lid_cutouts   lid with openings only over the connectors, one per connector layout
+                (see LAYOUTS)
 
 Screws: 2x M3 x 8 from below into M3 heat-set inserts in the lid (12 mm is too long).
 
@@ -32,14 +33,21 @@ BOARD_T = 1.5
 PITCH = 2.54
 N_COLS = 28  # hole columns A..Z, A, B
 N_ROWS = 6  # hole rows 01..06
-FIRST_CONN_COL = 3  # hole column of the first connector (0 = column A); used for the drawing
 ROW0_Y = (BOARD_W - (N_ROWS - 1) * PITCH) / 2  # y of hole row 01
 
 # --- connectors ------------------------------------------------------------
-# Measured: outer housing edge of the first connector, from the pad end of the board.
-FIRST_CONN_EDGE = 9.5
-# Hole columns of the connectors, relative to the first connector.
-CONN_COLS = [0, 3, 6, 9, 12, 15, 18, 24]
+# Connector layouts:
+#   first_edge  measured distance from the pad end to the housing of the first connector
+#   cols        hole columns of the connectors, relative to the first connector
+#   first_col   hole column of the first connector (0 = column A), only for the drawing
+LAYOUTS = {
+    # 8 connectors in a row, one separate connector at the other end
+    "8_1": dict(first_edge=4.6, cols=[0, 3, 6, 9, 12, 15, 18, 21, 26], first_col=1),
+    # first prototype: 7 connectors in a row, one separate connector
+    "7_1": dict(first_edge=9.5, cols=[0, 3, 6, 9, 12, 15, 18, 24], first_col=3),
+}
+DEFAULT_LAYOUT = "8_1"
+FIRST_CONN_EDGE = CONN_COLS = FIRST_CONN_COL = None  # set by set_layout()
 CONN_ROW = 2  # row index of the middle pin (0 = row 01): pins in rows 02..04
 CONN_X = 6.0  # housing size across the pin row
 CONN_Y = 10.0  # housing size along the pin row (3 pins)
@@ -98,6 +106,15 @@ def cyl(x, y, z0, z1, d):
 
 def outer(z0, z1):
     return box(X0, X1, Y0, Y1, z0, z1).edges("|Z").fillet(CORNER_R)
+
+
+def set_layout(name):
+    global FIRST_CONN_EDGE, CONN_COLS, FIRST_CONN_COL
+    lay = LAYOUTS[name]
+    FIRST_CONN_EDGE, CONN_COLS, FIRST_CONN_COL = lay["first_edge"], lay["cols"], lay["first_col"]
+
+
+set_layout(DEFAULT_LAYOUT)
 
 
 def conn_x(col):
@@ -193,14 +210,17 @@ def main():
         "base": base,
         "base_tabs": add_tabs(base),
         "lid_slot": make_lid(single_slot=True),
-        "lid_cutouts": make_lid(),
     }
+    for name in LAYOUTS:
+        set_layout(name)
+        parts[f"lid_cutouts_{name}"] = make_lid()
+        print(f"{name}: openings (x from pad end):", [(round(a, 1), round(b, 1)) for a, b in openings()])
+        print(f"{name}: connector centers x:", [round(conn_x(c), 2) for c in CONN_COLS])
+    set_layout(DEFAULT_LAYOUT)
     for name, part in parts.items():
         cq.exporters.export(part, os.path.join(args.out, f"xh_box_{name}.step"))
         p = part.translate((0, 0, -Z_BOT)) if name.startswith("base") else part.rotate((0, 0, 0), (1, 0, 0), 180).translate((0, 0, ROOF_TOP))
         cq.exporters.export(p, os.path.join(args.out, f"xh_box_{name}.stl"), tolerance=0.02, angularTolerance=0.1)
-    print("openings (x from pad end):", [(round(a, 1), round(b, 1)) for a, b in openings()])
-    print("connector centers x:", [round(conn_x(c), 2) for c in CONN_COLS], "y:", round(conn_y(), 2))
     bb = base.union(parts["lid_slot"]).val().BoundingBox()
     print(f"outer size: {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm")
 

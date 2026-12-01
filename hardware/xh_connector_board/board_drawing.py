@@ -4,7 +4,7 @@
 Drawing of the XH connector board (top and bottom view) with the dimensions
 the enclosure is built from. Uses the parameters of xh_box.py.
 
-Usage:  pip install matplotlib ; python3 board_drawing.py   (writes images/board.png)
+Usage:  pip install matplotlib ; python3 board_drawing.py   (writes images/board_<layout>.png)
 """
 
 import os
@@ -17,11 +17,8 @@ from matplotlib.patches import Circle, FancyBboxPatch, Rectangle  # noqa: E402
 
 import xh_box as b  # noqa: E402
 
-GRID_X0 = b.conn_x(0) - b.FIRST_CONN_COL * b.PITCH  # x of hole column A
+GRID_X0 = 0.0  # x of hole column A, set per layout
 PIN_ROWS = [b.CONN_ROW - 1, b.CONN_ROW, b.CONN_ROW + 1]  # rows 02..04
-# Optional 1-Wire pull-up (only for direct use on an ESP): (column, row) of both
-# leads, 0-based, as read from photos of the prototype.
-RESISTOR = ((b.FIRST_CONN_COL + 20, PIN_ROWS[2]), (b.FIRST_CONN_COL + 22, PIN_ROWS[0]))
 
 BOARD_C = "#2e7d4f"
 PAD_C = "#c9c9c9"
@@ -58,7 +55,10 @@ def dim(ax, x0, x1, y, text, offset=1.2):
     ax.text((x0 + x1) / 2, y - offset, text, ha="center", va="top", fontsize=8)
 
 
-def main():
+def draw_layout(layout):
+    global GRID_X0
+    b.set_layout(layout)
+    GRID_X0 = b.conn_x(0) - b.FIRST_CONN_COL * b.PITCH
     fig, (top, bot) = plt.subplots(2, 1, figsize=(11, 7.5))
 
     # --- top view: connectors and resistor -----------------------------------
@@ -71,10 +71,6 @@ def main():
             _, y = hole(b.FIRST_CONN_COL + col, r)
             top.add_patch(Rectangle((xc - 0.3, y - 0.3), 0.6, 0.6, fc="#888888", ec="none"))
         top.text(xc, b.BOARD_W + 0.6, str(i + 1), ha="center", va="bottom", fontsize=9, weight="bold")
-    (c0, r0), (c1, r1) = RESISTOR
-    (x0, y0), (x1, y1) = hole(c0, r0), hole(c1, r1)
-    top.plot([x0, x1], [y0, y1], color="#3b6fd1", lw=3, solid_capstyle="round")
-    top.text((x0 + x1) / 2, -0.8, "R: optional pull-up", fontsize=7, ha="center", va="top")
     for r, name in zip((0, 5), ("01", "06")):
         top.text(-1.2, hole(0, r)[1], name, ha="right", va="center", fontsize=7)
     dim(top, 0, b.BOARD_L, -6.5, f"{b.BOARD_L} mm", offset=0.6)
@@ -94,14 +90,18 @@ def main():
         bot.plot([xs[0], xs[-1]], [y, y], color=WIRE_C, lw=2)
         for x in xs:
             bot.add_patch(Circle((x, y), 0.8, fc="#d0d0d0", ec="black", lw=0.5))
-    for c, r in RESISTOR:
-        bot.add_patch(Circle(hole(c, r), 0.8, fc="#d0d0d0", ec="black", lw=0.5))
 
     fig.tight_layout()
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images", "board.png")
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images", f"board_{layout}.png")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, dpi=150)
+    plt.close(fig)
     print(f"written {out}")
+
+
+def main():
+    for layout in b.LAYOUTS:
+        draw_layout(layout)
 
 
 if __name__ == "__main__":
