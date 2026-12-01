@@ -10,7 +10,8 @@ Coordinates (board frame):
   z = 0 is the top of the board, the board occupies z = -BOARD_T..0
 
 Parts:
-  base          tray, board rests on a ledge, magnet pockets + screw holes in the end blocks
+  base          tray, board rests on a ledge, magnet pockets + screw holes in the end blocks,
+                one per board thickness (BOARD_THICKNESSES)
   base_tabs     same with screw tabs at both ends (wall mounting)
   lid_slot      lid with one long opening over all connectors (fits any layout)
   lid_cutouts   lid with openings only over the connectors, one per connector layout
@@ -29,7 +30,8 @@ import cadquery as cq
 # --- board -----------------------------------------------------------------
 BOARD_L = 80.15
 BOARD_W = 20.15
-BOARD_T = 1.5
+BOARD_T = 1.5  # set by set_board_t()
+BOARD_THICKNESSES = [1.5, 1.8]  # a base is generated for each
 PITCH = 2.54
 N_COLS = 28  # hole columns A..Z, A, B
 N_ROWS = 6  # hole rows 01..06
@@ -69,7 +71,8 @@ CORNER_R = 2.0
 
 SCREW_D = 3.5  # M3 clearance
 HEAD_D = 6.2
-HEAD_H = 2.6
+HEAD_H_1_5 = 2.6  # counterbore depth for a 1.5 mm board; deeper for thicker boards,
+HEAD_H = HEAD_H_1_5  # so the same M3 x 8 screw reaches equally far into the lid
 INSERT_D = 4.3  # M3 heat-set insert in the lid
 INSERT_DEPTH = 5.8
 INSERT_CHAMFER = 0.5
@@ -89,8 +92,19 @@ TAB_SLOT_L = 3.0
 X0, X1 = -CLR - END, BOARD_L + CLR + END
 Y0, Y1 = -CLR - WALL, BOARD_W + CLR + WALL
 YC = BOARD_W / 2
-Z_BOT = -BOARD_T - UNDER - FLOOR
-FLOOR_TOP = -BOARD_T - UNDER
+Z_BOT = FLOOR_TOP = None  # set by set_board_t()
+
+
+def set_board_t(t):
+    """Board thickness: only the base changes (the lid sits on the board top at z = 0)."""
+    global BOARD_T, Z_BOT, FLOOR_TOP, HEAD_H
+    BOARD_T = t
+    FLOOR_TOP = -BOARD_T - UNDER
+    Z_BOT = FLOOR_TOP - FLOOR
+    HEAD_H = HEAD_H_1_5 + (t - 1.5)
+
+
+set_board_t(BOARD_THICKNESSES[0])
 ROOF_TOP = CONN_H  # housings end flush with the roof
 ROOF_BOT = ROOF_TOP - ROOF
 SCREWS = [((X0 + -CLR) / 2, YC), ((BOARD_L + CLR + X1) / 2, YC)]
@@ -205,23 +219,27 @@ def main():
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "models"))
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    base = make_base()
-    parts = {
-        "base": base,
-        "base_tabs": add_tabs(base),
-        "lid_slot": make_lid(single_slot=True),
-    }
+    parts = {}  # name -> (part, z shift for the print orientation of a base)
+    for t in BOARD_THICKNESSES:
+        set_board_t(t)
+        base = make_base()
+        parts[f"base_{t}mm"] = (base, -Z_BOT)
+        parts[f"base_tabs_{t}mm"] = (add_tabs(base), -Z_BOT)
+        print(f"board {t} mm: base height {-Z_BOT:.1f} mm")
+    set_board_t(BOARD_THICKNESSES[0])
+    parts["lid_slot"] = (make_lid(single_slot=True), None)
     for name in LAYOUTS:
         set_layout(name)
-        parts[f"lid_cutouts_{name}"] = make_lid()
+        parts[f"lid_cutouts_{name}"] = (make_lid(), None)
         print(f"{name}: openings (x from pad end):", [(round(a, 1), round(b, 1)) for a, b in openings()])
         print(f"{name}: connector centers x:", [round(conn_x(c), 2) for c in CONN_COLS])
     set_layout(DEFAULT_LAYOUT)
-    for name, part in parts.items():
+    for name, (part, dz) in parts.items():
         cq.exporters.export(part, os.path.join(args.out, f"xh_box_{name}.step"))
-        p = part.translate((0, 0, -Z_BOT)) if name.startswith("base") else part.rotate((0, 0, 0), (1, 0, 0), 180).translate((0, 0, ROOF_TOP))
+        p = part.translate((0, 0, dz)) if dz is not None else part.rotate((0, 0, 0), (1, 0, 0), 180).translate((0, 0, ROOF_TOP))
         cq.exporters.export(p, os.path.join(args.out, f"xh_box_{name}.stl"), tolerance=0.02, angularTolerance=0.1)
-    bb = base.union(parts["lid_slot"]).val().BoundingBox()
+    base = parts[f"base_{BOARD_THICKNESSES[0]}mm"][0]
+    bb = base.union(parts["lid_slot"][0]).val().BoundingBox()
     print(f"outer size: {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm")
 
 
