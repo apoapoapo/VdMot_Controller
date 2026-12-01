@@ -68,3 +68,7 @@ housing: ![-](./housing.png "housing")
 
 A 3D-printable alternative (base, lid and optional DIN rail clip) is in
 [enclosure/](./enclosure/README.md).
+
+## XH connector board
+A perfboard with eight 3-pin XH connectors in parallel and a 3D-printable
+enclosure for it: [xh_connector_board/](./xh_connector_board/README.md).
