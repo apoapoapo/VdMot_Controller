@@ -3,10 +3,9 @@
  */
 #include "app/capture_store.h"
 
+#include <LittleFS.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
-#include <stdlib.h>
-#include <string.h>
 
 namespace app
 {
@@ -14,16 +13,17 @@ namespace app
 namespace
 {
 
-/* three blocks instead of one of 38 KB: easier to get on a used heap */
-struct Data {
-    uint16_t *iv_us;
-    uint8_t *cls;
-    int16_t *ma10;
-};
+/* The data goes to the flash file system, not to RAM (38 KB would be a
+ * large part of the free heap). The file holds the edges (3 bytes each:
+ * interval u16 LE, class) followed by the samples (i16 LE), in the order
+ * they are fetched. */
+constexpr const char *kPath = "/capture.bin";
+constexpr const char *kTmpPath = "/capture.tmp";
 
 SemaphoreHandle_t g_lock = nullptr;
-Data g_buf{};
-Data *g_data = nullptr;
+File g_out;
+uint32_t g_written = 0; /* bytes in the file being written */
+bool g_ok = false;      /* the file being written has no gap */
 vdm_capture_info_t g_info{};
 bool g_complete = false;
 CaptureStore g_store;
@@ -39,23 +39,18 @@ struct Lock {
     }
 };
 
+uint32_t edgeBytes(const vdm_capture_info_t &i)
+{
+    return static_cast<uint32_t>(i.edges) * 3u;
+}
+
 } // namespace
 
-bool captureStoreInit()
+void captureStoreInit()
 {
     g_lock = xSemaphoreCreateMutex();
-    g_buf.iv_us = static_cast<uint16_t *>(malloc(VDM_CAPTURE_MAX_EDGES * sizeof(uint16_t)));
-    g_buf.cls = static_cast<uint8_t *>(malloc(VDM_CAPTURE_MAX_EDGES));
-    g_buf.ma10 = static_cast<int16_t *>(malloc(VDM_CAPTURE_MAX_SAMPLES * sizeof(int16_t)));
-    if (g_buf.iv_us == nullptr || g_buf.cls == nullptr || g_buf.ma10 == nullptr) {
-        free(g_buf.iv_us);
-        free(g_buf.cls);
-        free(g_buf.ma10);
-        g_buf = Data{};
-        return false;
-    }
-    g_data = &g_buf;
-    return true;
+    LittleFS.remove(kTmpPath);
+    LittleFS.remove(kPath); /* the info is not kept; the link task fetches again */
 }
 
 CaptureStore &captureStore()
@@ -66,33 +61,63 @@ CaptureStore &captureStore()
 bool CaptureStore::captureBegin(const vdm_capture_info_t &info)
 {
     Lock l;
-    g_info = info;
+    if (g_out) {
+        g_out.close();
+    }
     g_complete = false;
-    return g_data != nullptr;
+    g_info = info;
+    LittleFS.remove(kTmpPath);
+    g_out = LittleFS.open(kTmpPath, "w");
+    g_written = 0;
+    g_ok = static_cast<bool>(g_out);
+    return g_ok;
 }
 
 void CaptureStore::captureChunk(const vdm_capture_chunk_t &c)
 {
     Lock l;
-    if (g_data == nullptr) {
+    if (!g_ok) {
         return;
     }
-    for (uint8_t k = 0; k < c.count; k++) {
-        uint32_t i = static_cast<uint32_t>(c.offset) + k;
-        if (c.part == VDM_CAPTURE_PART_EDGES && i < VDM_CAPTURE_MAX_EDGES) {
-            g_data->iv_us[i] = c.iv_us[k];
-            g_data->cls[i] = c.cls[k];
-        } else if (c.part == VDM_CAPTURE_PART_SAMPLES && i < VDM_CAPTURE_MAX_SAMPLES) {
-            g_data->ma10[i] = c.ma10[k];
+    uint8_t buf[3u * VDM_CAPTURE_EDGES_PER_MSG];
+    size_t n = 0;
+    uint32_t at = 0;
+    if (c.part == VDM_CAPTURE_PART_EDGES) {
+        at = static_cast<uint32_t>(c.offset) * 3u;
+        for (uint8_t k = 0; k < c.count; k++) {
+            buf[n++] = static_cast<uint8_t>(c.iv_us[k]);
+            buf[n++] = static_cast<uint8_t>(c.iv_us[k] >> 8);
+            buf[n++] = c.cls[k];
+        }
+    } else {
+        at = edgeBytes(g_info) + static_cast<uint32_t>(c.offset) * 2u;
+        for (uint8_t k = 0; k < c.count; k++) {
+            uint16_t v = static_cast<uint16_t>(c.ma10[k]);
+            buf[n++] = static_cast<uint8_t>(v);
+            buf[n++] = static_cast<uint8_t>(v >> 8);
         }
     }
+    /* chunks arrive in order; anything else would leave a gap */
+    if (at != g_written || g_out.write(buf, n) != n) {
+        g_ok = false;
+        return;
+    }
+    g_written += n;
 }
 
 void CaptureStore::captureEnd(const vdm_capture_info_t &info)
 {
     Lock l;
+    if (g_out) {
+        g_out.close();
+    }
     g_info = info;
-    g_complete = g_data != nullptr;
+    uint32_t want = edgeBytes(info) + static_cast<uint32_t>(info.samples) * 2u;
+    g_complete = false;
+    if (g_ok && g_written == want) {
+        LittleFS.remove(kPath);
+        g_complete = LittleFS.rename(kTmpPath, kPath);
+    }
 }
 
 bool CaptureStore::info(vdm_capture_info_t &out) const
@@ -111,8 +136,16 @@ uint16_t CaptureStore::edges(uint16_t seq, uint16_t off, uint16_t n, uint16_t *i
     }
     uint16_t left = static_cast<uint16_t>(g_info.edges - off);
     n = n < left ? n : left;
-    memcpy(iv, &g_data->iv_us[off], n * sizeof(uint16_t));
-    memcpy(cls, &g_data->cls[off], n);
+    n = n < 64u ? n : 64u;
+    File f = LittleFS.open(kPath, "r");
+    uint8_t buf[3u * 64u];
+    if (!f || !f.seek(static_cast<uint32_t>(off) * 3u) || f.read(buf, n * 3u) != n * 3u) {
+        return 0;
+    }
+    for (uint16_t k = 0; k < n; k++) {
+        iv[k] = static_cast<uint16_t>(buf[3u * k] | (buf[3u * k + 1u] << 8));
+        cls[k] = buf[3u * k + 2u];
+    }
     return n;
 }
 
@@ -124,7 +157,16 @@ uint16_t CaptureStore::samples(uint16_t seq, uint16_t off, uint16_t n, int16_t *
     }
     uint16_t left = static_cast<uint16_t>(g_info.samples - off);
     n = n < left ? n : left;
-    memcpy(ma10, &g_data->ma10[off], n * sizeof(int16_t));
+    n = n < 64u ? n : 64u;
+    File f = LittleFS.open(kPath, "r");
+    uint8_t buf[2u * 64u];
+    if (!f || !f.seek(edgeBytes(g_info) + static_cast<uint32_t>(off) * 2u) ||
+        f.read(buf, n * 2u) != n * 2u) {
+        return 0;
+    }
+    for (uint16_t k = 0; k < n; k++) {
+        ma10[k] = static_cast<int16_t>(buf[2u * k] | (buf[2u * k + 1u] << 8));
+    }
     return n;
 }
 

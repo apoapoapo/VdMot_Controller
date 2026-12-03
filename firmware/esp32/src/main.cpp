@@ -34,9 +34,7 @@ void setup()
         LittleFS.begin(true);
     }
     app::sharedInit();
-    if (!app::captureStoreInit()) {
-        app::espLog(VDM_LOG_WARN, "run capture: no memory for the buffer");
-    }
+    app::captureStoreInit();
     {
         static const char *const kReasons[] = {"unknown",    "power-on",  "external", "software",
                                                "crash",      "watchdog",  "watchdog", "watchdog",

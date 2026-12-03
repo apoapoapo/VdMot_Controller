@@ -2,8 +2,8 @@
  * CaptureStore - the last run capture fetched from the STM32, for the
  * CSV download of the web interface.
  *
- * Filled by the link task (CaptureSink), read by the web task; the buffer
- * is allocated on the first capture.
+ * Filled by the link task (CaptureSink), read by the web task; the data is
+ * kept in a file on LittleFS (no RAM buffer).
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -32,9 +32,8 @@ class CaptureStore : public vdm::CaptureSink
     uint16_t samples(uint16_t seq, uint16_t off, uint16_t n, int16_t *ma10) const;
 };
 
-/* allocates the buffer (call early, before the heap is fragmented);
- * false if there is not enough memory */
-bool captureStoreInit();
+/* after LittleFS is mounted */
+void captureStoreInit();
 CaptureStore &captureStore();
 
 } // namespace app
