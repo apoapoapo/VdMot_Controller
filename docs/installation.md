@@ -103,7 +103,9 @@ every 5 minutes (it assumes a hang), which does no harm.
   Approach the same position from above and from below to see the
   play of the valve. *Runs of this valve* shows each run with the counted
   pulses and the pulse intervals (needs the ESP32 and the STM32 firmware
-  of the same version).
+  of the same version). *Record next job* records every pulse edge and the
+  current of the next job of the selected valve (e.g. a calibration);
+  *Download CSV* saves it for analysis.
 - Currents (mA column) while moving and the endstop detection: does it stop
   at the endstop promptly? Faults like *timeout* or *no pulses* point to
   wrong thresholds – the motor parameters can be changed on the page.

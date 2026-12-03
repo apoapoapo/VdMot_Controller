@@ -411,6 +411,78 @@ static void test_diag(void)
     TEST_ASSERT_EQUAL_MEMORY(&d, &d2, sizeof(d));
 }
 
+static void test_capture(void)
+{
+    uint8_t buf[VDM_PAYLOAD_MAX];
+    size_t n = 0;
+    uint8_t ch = 0;
+    TEST_ASSERT_TRUE(vdm_enc_capture_arm(3, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_arm(buf, n, &ch));
+    TEST_ASSERT_EQUAL_UINT8(3, ch);
+    TEST_ASSERT_TRUE(vdm_enc_capture_arm(VDM_CAPTURE_OFF, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_arm(buf, n, &ch));
+    TEST_ASSERT_FALSE(vdm_enc_capture_arm(VDM_MAX_CHANNELS, buf, sizeof(buf), &n));
+    buf[0] = VDM_MAX_CHANNELS;
+    TEST_ASSERT_EQUAL(VDM_ERR_CHANNEL, vdm_dec_capture_arm(buf, 1, &ch));
+
+    vdm_capture_info_t info, info2;
+    memset(&info, 0, sizeof(info));
+    info.seq = 7;
+    info.state = VDM_CAPTURE_DONE;
+    info.channel = 5;
+    info.runs = 2;
+    info.edges = 9000;
+    info.samples = 3400;
+    info.run[0] = (vdm_capture_run_t){VDM_JOB_CALIBRATE, 0, VDM_RUN_ENDSTOP, 1000, 0, 0, 0};
+    info.run[1] = (vdm_capture_run_t){VDM_JOB_CALIBRATE, 1, VDM_RUN_ENDSTOP, 0, 1000, 4500, 1700};
+    TEST_ASSERT_TRUE(vdm_enc_capture_info(&info, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL_size_t(VDM_CAPTURE_INFO_LEN, n);
+    memset(&info2, 0, sizeof(info2));
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_info(buf, n, &info2));
+    TEST_ASSERT_EQUAL_MEMORY(&info, &info2, sizeof(info));
+    TEST_ASSERT_EQUAL(VDM_ERR_BAD_LEN, vdm_dec_capture_info(buf, n - 1, &info2));
+    info.run[1].edge_start = 9001; /* beyond the edges */
+    TEST_ASSERT_FALSE(vdm_enc_capture_info(&info, buf, sizeof(buf), &n));
+
+    vdm_get_capture_t g = {VDM_CAPTURE_PART_SAMPLES, 960}, g2;
+    TEST_ASSERT_TRUE(vdm_enc_get_capture(&g, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL_size_t(VDM_GET_CAPTURE_LEN, n);
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_get_capture(buf, n, &g2));
+    TEST_ASSERT_EQUAL_UINT16(960, g2.offset);
+    buf[0] = 0;
+    TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_get_capture(buf, n, &g2));
+
+    static vdm_capture_chunk_t c, c2;
+    memset(&c, 0, sizeof(c));
+    c.seq = 7;
+    c.part = VDM_CAPTURE_PART_EDGES;
+    c.offset = 128;
+    c.count = VDM_CAPTURE_EDGES_PER_MSG;
+    for (unsigned i = 0; i < c.count; i++) {
+        c.iv_us[i] = (uint16_t)(3600 + i);
+        c.cls[i] = (uint8_t)(i % 3);
+    }
+    TEST_ASSERT_TRUE(vdm_enc_capture_chunk(&c, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL_size_t(VDM_CAPTURE_CHUNK_HDR_LEN + 3u * VDM_CAPTURE_EDGES_PER_MSG, n);
+    memset(&c2, 0, sizeof(c2));
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_chunk(buf, n, &c2));
+    TEST_ASSERT_EQUAL_MEMORY(&c, &c2, sizeof(c));
+    TEST_ASSERT_EQUAL(VDM_ERR_BAD_LEN, vdm_dec_capture_chunk(buf, n - 1, &c2));
+
+    memset(&c, 0, sizeof(c));
+    c.part = VDM_CAPTURE_PART_SAMPLES;
+    c.count = VDM_CAPTURE_SAMPLES_PER_MSG;
+    c.ma10[0] = -150;
+    c.ma10[95] = 2300;
+    TEST_ASSERT_TRUE(vdm_enc_capture_chunk(&c, buf, sizeof(buf), &n));
+    TEST_ASSERT_TRUE(n <= VDM_PAYLOAD_MAX - 1u); /* fits a response with status */
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_chunk(buf, n, &c2));
+    TEST_ASSERT_EQUAL_INT16(-150, c2.ma10[0]);
+    TEST_ASSERT_EQUAL_INT16(2300, c2.ma10[95]);
+    c.count = VDM_CAPTURE_SAMPLES_PER_MSG + 1;
+    TEST_ASSERT_FALSE(vdm_enc_capture_chunk(&c, buf, sizeof(buf), &n));
+}
+
 static void test_events(void)
 {
     vdm_evt_calibration_t c = {.channel = 2,
@@ -522,6 +594,7 @@ int main(void)
     RUN_TEST(test_sensors);
     RUN_TEST(test_diag);
     RUN_TEST(test_events);
+    RUN_TEST(test_capture);
     RUN_TEST(test_encoders_respect_capacity);
     RUN_TEST(test_config_crc);
     return UNITY_END();

@@ -956,6 +956,175 @@ vdm_status_t vdm_dec_evt_move(const uint8_t *p, size_t len, vdm_evt_move_t *out)
     return move_valid(out) ? VDM_OK : VDM_ERR_RANGE;
 }
 
+bool vdm_enc_capture_arm(uint8_t channel, uint8_t *out, size_t cap, size_t *out_len)
+{
+    if (channel >= VDM_MAX_CHANNELS && channel != VDM_CAPTURE_OFF) {
+        return false;
+    }
+    wr_t w = WR_INIT(out, cap);
+    w_u8(&w, channel);
+    return w_done(&w, out_len);
+}
+
+vdm_status_t vdm_dec_capture_arm(const uint8_t *p, size_t len, uint8_t *channel)
+{
+    if (len != 1) {
+        return VDM_ERR_BAD_LEN;
+    }
+    *channel = p[0];
+    return (*channel < VDM_MAX_CHANNELS || *channel == VDM_CAPTURE_OFF) ? VDM_OK : VDM_ERR_CHANNEL;
+}
+
+static bool capture_info_valid(const vdm_capture_info_t *c)
+{
+    if (c->state > VDM_CAPTURE_STATE_LAST || c->runs > VDM_CAPTURE_RUNS || c->overflow > 1u ||
+        c->edges > VDM_CAPTURE_MAX_EDGES || c->samples > VDM_CAPTURE_MAX_SAMPLES ||
+        (c->channel >= VDM_MAX_CHANNELS && c->channel != VDM_CAPTURE_OFF)) {
+        return false;
+    }
+    for (unsigned i = 0; i < c->runs; i++) {
+        const vdm_capture_run_t *r = &c->run[i];
+        if (r->job > VDM_JOB_LAST || r->open > 1u || r->end > VDM_RUN_LAST ||
+            r->edge_start > c->edges || r->sample_start > c->samples) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool vdm_enc_capture_info(const vdm_capture_info_t *in, uint8_t *out, size_t cap, size_t *out_len)
+{
+    if (!capture_info_valid(in)) {
+        return false;
+    }
+    wr_t w = WR_INIT(out, cap);
+    w_u16(&w, in->seq);
+    w_u8(&w, in->state);
+    w_u8(&w, in->channel);
+    w_u8(&w, in->runs);
+    w_u8(&w, in->overflow);
+    w_u16(&w, in->edges);
+    w_u16(&w, in->samples);
+    for (unsigned i = 0; i < VDM_CAPTURE_RUNS; i++) {
+        const vdm_capture_run_t *r = &in->run[i];
+        w_u8(&w, r->job);
+        w_u8(&w, r->open);
+        w_u8(&w, r->end);
+        w_u16(&w, r->from);
+        w_u16(&w, r->to);
+        w_u16(&w, r->edge_start);
+        w_u16(&w, r->sample_start);
+    }
+    return w_done(&w, out_len);
+}
+
+vdm_status_t vdm_dec_capture_info(const uint8_t *p, size_t len, vdm_capture_info_t *out)
+{
+    if (len != VDM_CAPTURE_INFO_LEN) {
+        return VDM_ERR_BAD_LEN;
+    }
+    rd_t r = RD_INIT(p, len);
+    out->seq = r_u16(&r);
+    out->state = r_u8(&r);
+    out->channel = r_u8(&r);
+    out->runs = r_u8(&r);
+    out->overflow = r_u8(&r);
+    out->edges = r_u16(&r);
+    out->samples = r_u16(&r);
+    for (unsigned i = 0; i < VDM_CAPTURE_RUNS; i++) {
+        vdm_capture_run_t *c = &out->run[i];
+        c->job = r_u8(&r);
+        c->open = r_u8(&r);
+        c->end = r_u8(&r);
+        c->from = r_u16(&r);
+        c->to = r_u16(&r);
+        c->edge_start = r_u16(&r);
+        c->sample_start = r_u16(&r);
+    }
+    return capture_info_valid(out) ? VDM_OK : VDM_ERR_RANGE;
+}
+
+static bool capture_part_valid(uint8_t part)
+{
+    return part == VDM_CAPTURE_PART_EDGES || part == VDM_CAPTURE_PART_SAMPLES;
+}
+
+bool vdm_enc_get_capture(const vdm_get_capture_t *in, uint8_t *out, size_t cap, size_t *out_len)
+{
+    if (!capture_part_valid(in->part)) {
+        return false;
+    }
+    wr_t w = WR_INIT(out, cap);
+    w_u8(&w, in->part);
+    w_u16(&w, in->offset);
+    return w_done(&w, out_len);
+}
+
+vdm_status_t vdm_dec_get_capture(const uint8_t *p, size_t len, vdm_get_capture_t *out)
+{
+    if (len != VDM_GET_CAPTURE_LEN) {
+        return VDM_ERR_BAD_LEN;
+    }
+    rd_t r = RD_INIT(p, len);
+    out->part = r_u8(&r);
+    out->offset = r_u16(&r);
+    return capture_part_valid(out->part) ? VDM_OK : VDM_ERR_RANGE;
+}
+
+static unsigned capture_chunk_max(uint8_t part)
+{
+    return part == VDM_CAPTURE_PART_EDGES ? VDM_CAPTURE_EDGES_PER_MSG : VDM_CAPTURE_SAMPLES_PER_MSG;
+}
+
+bool vdm_enc_capture_chunk(const vdm_capture_chunk_t *in, uint8_t *out, size_t cap, size_t *out_len)
+{
+    if (!capture_part_valid(in->part) || in->count > capture_chunk_max(in->part)) {
+        return false;
+    }
+    wr_t w = WR_INIT(out, cap);
+    w_u16(&w, in->seq);
+    w_u8(&w, in->part);
+    w_u16(&w, in->offset);
+    w_u8(&w, in->count);
+    for (unsigned i = 0; i < in->count; i++) {
+        if (in->part == VDM_CAPTURE_PART_EDGES) {
+            w_u16(&w, in->iv_us[i]);
+            w_u8(&w, in->cls[i]);
+        } else {
+            w_u16(&w, (uint16_t)in->ma10[i]);
+        }
+    }
+    return w_done(&w, out_len);
+}
+
+vdm_status_t vdm_dec_capture_chunk(const uint8_t *p, size_t len, vdm_capture_chunk_t *out)
+{
+    if (len < VDM_CAPTURE_CHUNK_HDR_LEN) {
+        return VDM_ERR_BAD_LEN;
+    }
+    rd_t r = RD_INIT(p, len);
+    out->seq = r_u16(&r);
+    out->part = r_u8(&r);
+    out->offset = r_u16(&r);
+    out->count = r_u8(&r);
+    if (!capture_part_valid(out->part) || out->count > capture_chunk_max(out->part)) {
+        return VDM_ERR_RANGE;
+    }
+    size_t each = out->part == VDM_CAPTURE_PART_EDGES ? 3u : 2u;
+    if (len != VDM_CAPTURE_CHUNK_HDR_LEN + each * out->count) {
+        return VDM_ERR_BAD_LEN;
+    }
+    for (unsigned i = 0; i < out->count; i++) {
+        if (out->part == VDM_CAPTURE_PART_EDGES) {
+            out->iv_us[i] = r_u16(&r);
+            out->cls[i] = r_u8(&r);
+        } else {
+            out->ma10[i] = (int16_t)r_u16(&r);
+        }
+    }
+    return VDM_OK;
+}
+
 bool vdm_enc_evt_log(uint8_t level, const char *text, size_t text_len, uint8_t *out, size_t cap,
                      size_t *out_len)
 {

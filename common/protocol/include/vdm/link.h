@@ -65,6 +65,8 @@ typedef enum {
     /* diagnostics */
     VDM_MSG_GET_DIAG = 0x40,
     VDM_MSG_CLEAR_DIAG = 0x41,
+    VDM_MSG_CAPTURE = 0x42,
+    VDM_MSG_GET_CAPTURE = 0x43,
     /* events */
     VDM_EVT_BOOT = 0x80,
     VDM_EVT_VALVE = 0x81,
@@ -74,6 +76,7 @@ typedef enum {
     VDM_EVT_LINK_TIMEOUT = 0x85,
     VDM_EVT_LOG = 0x86,
     VDM_EVT_MOVE = 0x87,
+    VDM_EVT_CAPTURE = 0x88,
 } vdm_msg_t;
 
 /* ---------------------------------------------------------------------- */
@@ -107,6 +110,15 @@ typedef enum {
 #define VDM_SENSORS_PER_MSG 12u
 #define VDM_LOG_TEXT_MAX 200u
 #define VDM_MOVE_HIST_BINS 11u
+
+/* run capture: every pulse edge and the motor current of the runs of one job */
+#define VDM_CAPTURE_OFF 0xFFu /* CAPTURE channel: disarm */
+#define VDM_CAPTURE_RUNS 6u
+#define VDM_CAPTURE_MAX_EDGES 10000u
+#define VDM_CAPTURE_MAX_SAMPLES 4000u
+#define VDM_CAPTURE_SAMPLE_MS 10u
+#define VDM_CAPTURE_EDGES_PER_MSG 64u
+#define VDM_CAPTURE_SAMPLES_PER_MSG 96u
 
 /* ---------------------------------------------------------------------- */
 /* Enumerations                                                            */
@@ -386,6 +398,68 @@ typedef struct {
     uint8_t len;
     char text[VDM_LOG_TEXT_MAX + 1]; /* always null-terminated after decode */
 } vdm_evt_log_t;
+
+typedef enum {
+    VDM_CAPTURE_IDLE = 0,
+    VDM_CAPTURE_ARMED = 1,     /* waits for the next job of the channel */
+    VDM_CAPTURE_RECORDING = 2, /* job running */
+    VDM_CAPTURE_DONE = 3,      /* data can be read with GET_CAPTURE */
+    VDM_CAPTURE_STATE_LAST = VDM_CAPTURE_DONE,
+} vdm_capture_state_t;
+
+typedef enum {
+    VDM_CAPTURE_PART_EDGES = 1,
+    VDM_CAPTURE_PART_SAMPLES = 2,
+} vdm_capture_part_t;
+
+/* class of a captured edge (low bits) */
+typedef enum {
+    VDM_EDGE_COUNTED = 0,        /* counted as one pulse */
+    VDM_EDGE_IGNORED = 1,        /* ignored by the pulse holdoff */
+    VDM_EDGE_ADDED = 2,          /* counted, plus one missed pulse added */
+    VDM_EDGE_COAST = 3,          /* counted after switching off */
+    VDM_EDGE_COAST_IGNORED = 4,  /* ignored after switching off */
+    VDM_EDGE_RESYNC_FLAG = 0x80, /* the typical interval was learned again here */
+} vdm_edge_class_t;
+
+typedef struct {
+    uint8_t job;   /* vdm_job_t */
+    uint8_t open;  /* 1 = opening */
+    uint8_t end;   /* vdm_run_end_t */
+    uint16_t from; /* position before / after, 0.1 %, VDM_POS_UNKNOWN */
+    uint16_t to;
+    uint16_t edge_start;   /* index of the first edge of this run */
+    uint16_t sample_start; /* index of the first current sample of this run */
+} vdm_capture_run_t;
+
+typedef struct {
+    uint16_t seq;    /* counts the captures since the STM32 start */
+    uint8_t state;   /* vdm_capture_state_t */
+    uint8_t channel; /* VDM_CAPTURE_OFF if idle */
+    uint8_t runs;
+    uint8_t overflow; /* 1 = buffer full, the rest of the job is missing */
+    uint16_t edges;
+    uint16_t samples;
+    vdm_capture_run_t run[VDM_CAPTURE_RUNS];
+} vdm_capture_info_t;
+
+typedef struct {
+    uint8_t part; /* vdm_capture_part_t */
+    uint16_t offset;
+} vdm_get_capture_t;
+
+typedef struct {
+    uint16_t seq;
+    uint8_t part;
+    uint16_t offset;
+    uint8_t count;
+    /* edges: interval to the previous edge in us (first edge of a run:
+     * time since the start of the run), 0xFFFF = longer; samples:
+     * filtered motor current in 0.1 mA every VDM_CAPTURE_SAMPLE_MS */
+    uint16_t iv_us[VDM_CAPTURE_EDGES_PER_MSG];
+    uint8_t cls[VDM_CAPTURE_EDGES_PER_MSG];
+    int16_t ma10[VDM_CAPTURE_SAMPLES_PER_MSG];
+} vdm_capture_chunk_t;
 
 /* Default values (used when no valid stored configuration exists). */
 extern const vdm_system_config_t vdm_system_config_default;

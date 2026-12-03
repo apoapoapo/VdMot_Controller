@@ -35,6 +35,16 @@ class ByteSink
     virtual void write(const uint8_t *data, size_t len) = 0;
 };
 
+/* receives the data of a run capture while it is fetched */
+class CaptureSink
+{
+  public:
+    virtual ~CaptureSink() = default;
+    virtual void captureBegin(const vdm_capture_info_t &info) = 0;
+    virtual void captureChunk(const vdm_capture_chunk_t &c) = 0;
+    virtual void captureEnd(const vdm_capture_info_t &info) = 0;
+};
+
 class LinkClient
 {
   public:
@@ -64,6 +74,13 @@ class LinkClient
     bool setSystemConfig(const vdm_system_config_t &c);
     bool setMotorParams(const vdm_motor_params_t &m);
     bool resetStm32();
+    /* records the next job of `channel` on the STM32, VDM_CAPTURE_OFF
+     * disarms; once it is done the data is fetched into the sink */
+    bool captureArm(uint8_t channel);
+    void setCaptureSink(CaptureSink *sink)
+    {
+        capture_sink_ = sink;
+    }
 
     /* The STM32 firmware is being updated: stop talking to it. */
     void suspend(uint32_t now_ms);
@@ -105,6 +122,9 @@ class LinkClient
     void setState(LinkState s, uint32_t now_ms);
     void storeSensors(const vdm_sensors_t &s);
     void storeValve(const vdm_valve_state_t &s, uint32_t now_ms);
+    void onCaptureInfo(const vdm_capture_info_t &info);
+    void onCaptureChunk(uint8_t status, const uint8_t *body, size_t len);
+    void captureStop();
     /* sets lastError() and writes it to the log */
     void setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms);
 
@@ -146,6 +166,10 @@ class LinkClient
     uint16_t desired_dirty_ = 0;
     uint16_t seen_ready_ = 0; /* channels that were idle at least once since the start */
     uint16_t targets_in_flight_ = 0;
+
+    CaptureSink *capture_sink_ = nullptr;
+    uint8_t cap_part_ = 0; /* part being fetched, 0: none */
+    uint16_t cap_off_ = 0;
 
     char last_error_[64] = {};
 };

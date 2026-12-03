@@ -121,6 +121,29 @@ class ValveManager
     bool popCalibrationEvent(vdm_evt_calibration_t &evt);
     /* Report of the next finished motor run, false if none is pending. */
     bool popMoveEvent(vdm_evt_move_t &evt);
+    /* --- run capture ----------------------------------------------------- */
+
+    void setCaptureBuffer(RunCapture *c)
+    {
+        capture_ = c;
+    }
+    /* Records the next job of `ch` (all its runs); VDM_CAPTURE_OFF disarms.
+     * False without a capture buffer. */
+    bool armCapture(uint8_t ch);
+    vdm_capture_info_t captureInfo() const;
+    /* the recorded data, valid while captureInfo().state is DONE */
+    const RunCapture *captureBuffer() const
+    {
+        return capture_;
+    }
+    /* true once after a state change of the capture (EVT_CAPTURE) */
+    bool takeCaptureChanged()
+    {
+        bool c = cap_changed_;
+        cap_changed_ = false;
+        return c;
+    }
+
     bool motorBusy() const
     {
         return step_ != Step::Idle;
@@ -237,6 +260,14 @@ class ValveManager
     uint8_t cal_count_ = 0;
 
     void pushMoveEvent(const RunResult &r);
+    void captureRunStart();
+    void captureRunDone(const vdm_evt_move_t &e, bool job_done);
+
+    RunCapture *capture_ = nullptr;
+    vdm_capture_info_t cap_info_{0, VDM_CAPTURE_IDLE, VDM_CAPTURE_OFF, 0, 0, 0, 0, {}};
+    bool cap_run_active_ = false;
+    bool cap_changed_ = false;
+    vdm_evt_move_t last_move_event_{};
     static constexpr uint8_t kMoveEventQueue = 4;
     vdm_evt_move_t move_events_[kMoveEventQueue];
     uint8_t move_head_ = 0;

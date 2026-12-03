@@ -494,6 +494,41 @@ Request: empty. Response:
 #### `0x41 CLEAR_DIAG`
 Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 
+#### `0x42 CAPTURE` (firmware 2.1)
+Request: `channel` u8 (`0xFF` = disarm). Records every pulse edge and the
+motor current of the **next job** of the channel (detection, reference run,
+calibration with all its runs, or move), for offline analysis of the pulse
+detection. `ERR_STATE` while a capture is recording or if the STM32 has no
+capture buffer. Response: `CaptureInfo` (below). Disarming keeps a finished
+capture.
+
+The STM32 has room for 10000 edges and 4000 current samples (one every
+10 ms, filtered current in 0.1 mA, signed) per capture; a longer job sets
+`overflow` and the rest is missing (a full calibration of a valve with
+4500 pulses per stroke fits).
+
+`CaptureInfo` (76 bytes; also the payload of `EVT_CAPTURE`): `seq` u16
+(number of captures since the start), `state` u8 (`0` idle, `1` armed,
+`2` recording, `3` done), `channel` u8 (`0xFF` if idle), `runs` u8,
+`overflow` u8, `edges` u16, `samples` u16, then 6 runs of 11 bytes each:
+`job` u8, `open` u8, `end` u8 (as in `EVT_MOVE`), `from` u16, `to` u16
+(0.1 %), `edge_start` u16, `sample_start` u16 (first edge and sample of the
+run). Only the first `runs` entries are valid.
+
+#### `0x43 GET_CAPTURE` (firmware 2.1)
+Request: `part` u8 (`1` edges, `2` current samples), `offset` u16.
+`ERR_STATE` unless the capture is done, `ERR_RANGE` if `offset` is beyond
+the end. Response: `seq` u16, `part` u8, `offset` u16, `count` u8, then
+`count` entries: edges as `iv_us` u16 + `class` u8 (up to 64), samples as
+i16 (up to 96).
+
+`iv_us` is the time to the previous edge of any kind in µs (`0xFFFF` =
+longer); for the first edge of a run the time since the start of the run
+(1 ms resolution). `class`: `0` counted, `1` ignored by the pulse holdoff,
+`2` counted and one missed pulse added, `3` counted after switching off,
+`4` ignored after switching off; bit 7 is set where the typical interval
+was learned again (re-sync, see `EVT_MOVE`).
+
 ---
 
 ## 6. Events (STM32 → ESP)
@@ -509,6 +544,7 @@ Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 | `0x86` | `EVT_LOG` | `level` u8 (`0` error, `1` warn, `2` info, `3` debug), `text` (UTF-8, ≤ 200 bytes, not null-terminated) | diagnostic messages; the ESP forwards them to syslog or the web UI |
 
 | `0x87` | `EVT_MOVE` | see below (66 bytes) | end of every motor run (move, reference, calibration and detection runs) |
+| `0x88` | `EVT_CAPTURE` | `CaptureInfo`, see `CAPTURE` | a capture starts recording or is done |
 
 `EVT_MOVE` (diagnostics of the position tracking, firmware 2.1): `channel`
 u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),

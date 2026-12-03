@@ -65,6 +65,8 @@ bool MotorRun::start(const RunParams &params)
     rejected_ = 0;
     inserted_ = 0;
     resync_ = 0;
+    edge_seen_ = false;
+    last_edge_us_ = 0;
     win_edges_ = 0;
     win_rej_ = 0;
     prev_rej_ = 0;
@@ -261,6 +263,11 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         return;
     }
     bool driven = p == kRunning && !target_hit_;
+    /* raw interval for the capture: to the previous edge of any kind */
+    uint32_t raw = edge_seen_ ? now_us - last_edge_us_ : elapsed_ms_ * 1000u;
+    edge_seen_ = true;
+    last_edge_us_ = now_us;
+    uint16_t resync_before = resync_;
     if (pulses_ > 0) {
         uint32_t iv = now_us - last_us_;
         uint32_t avg = iv_avg_x8_ / 8u;
@@ -274,6 +281,7 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
                 rejected_++;
             }
             if (!driven) {
+                captureEdge(raw, VDM_EDGE_COAST_IGNORED, resync_before);
                 return;
             }
             iv_short_++;
@@ -283,12 +291,14 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
             uint16_t before = resync_;
             windowEdge();
             if (resync_ == before) {
+                captureEdge(raw, VDM_EDGE_IGNORED, resync_before);
                 return;
             }
             /* re-learned: the ignored edges, this one included, were
              * pulses and are counted again; countPulse() adds this one */
             pulses_ = pulses_ - 1u;
             countPulse(now_us, driven, p, 0u);
+            captureEdge(raw, VDM_EDGE_COUNTED, resync_before);
             return;
         }
         uint32_t extra = 0;
@@ -315,9 +325,27 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         if (checked && driven) {
             windowEdge();
         }
+        captureEdge(raw,
+                    !driven       ? VDM_EDGE_COAST
+                    : extra != 0u ? VDM_EDGE_ADDED
+                                  : VDM_EDGE_COUNTED,
+                    resync_before);
         return;
     }
     countPulse(now_us, driven, p, 0u);
+    captureEdge(raw, driven ? VDM_EDGE_COUNTED : VDM_EDGE_COAST, resync_before);
+}
+
+void MotorRun::captureEdge(uint32_t iv, uint8_t cls, uint16_t resync_before)
+{
+    RunCapture *c = capture_;
+    if (c == nullptr) {
+        return;
+    }
+    if (resync_ != resync_before) {
+        cls = static_cast<uint8_t>(cls | VDM_EDGE_RESYNC_FLAG);
+    }
+    c->edge(iv, cls);
 }
 
 void MotorRun::countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t extra)
@@ -361,6 +389,10 @@ void MotorRun::onSample(int16_t current_ma10)
     int32_t f = filtered_x16_;
     f += static_cast<int32_t>(current_ma10) - f / 16;
     filtered_x16_ = f;
+    RunCapture *cap = capture_;
+    if (cap != nullptr && elapsed_ms_ % VDM_CAPTURE_SAMPLE_MS == 0u) {
+        cap->sample(static_cast<int16_t>(f / 16));
+    }
     uint16_t filt = absMa10(f / 16);
     uint16_t raw = absMa10(current_ma10);
     if (filt > peak_all_) {

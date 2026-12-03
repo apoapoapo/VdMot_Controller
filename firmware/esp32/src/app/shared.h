@@ -30,6 +30,7 @@ enum class CommandType : uint8_t {
     HardResetStm32, /* NRST pulse */
     FlashStm32,     /* image in LittleFS, see kStm32ImagePath */
     PauseLink,      /* value: seconds, 0 = resume */
+    CaptureArm,     /* channel, VDM_CAPTURE_OFF = disarm */
 };
 
 struct Command {

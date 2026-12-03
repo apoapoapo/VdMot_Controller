@@ -206,6 +206,73 @@ static void test_resync_after_fast_start(void)
     TEST_ASSERT_EQUAL_UINT32(413, r.pulses);
 }
 
+static void test_capture_classes(void)
+{
+    static vdm::RunCapture cap;
+    cap.clear();
+    run->setCapture(&cap);
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onSample(200);
+    run->onSample(200);
+    run->onPulse(us = 2000);
+    for (int i = 0; i < 20; i++) {
+        run->onPulse(us += 10000);
+    }
+    run->onPulse(us += 3000); /* ignored */
+    run->onPulse(us += 7000);
+    run->onPulse(us += 20000); /* one missed */
+    run->onPulse(us += 10000);
+    run->abort();
+    run->onSample(200);
+    run->onPulse(us += 15000); /* coasting */
+    finishCoast();
+    run->setCapture(nullptr);
+    TEST_ASSERT_EQUAL_UINT16(26, cap.edges);
+    TEST_ASSERT_EQUAL_UINT16(2000, cap.iv_us[0]); /* ms since the start */
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[1]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_IGNORED, cap.cls[21]);
+    TEST_ASSERT_EQUAL_UINT16(3000, cap.iv_us[21]);
+    TEST_ASSERT_EQUAL_UINT16(7000, cap.iv_us[22]); /* raw: to the ignored edge */
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[22]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_ADDED, cap.cls[23]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[24]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COAST, cap.cls[25]);
+    TEST_ASSERT_EQUAL_UINT16(0, cap.samples); /* fewer than 10 samples */
+}
+
+static void test_capture_resync_flag(void)
+{
+    static vdm::RunCapture cap;
+    cap.clear();
+    run->setCapture(&cap);
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (int k = 0; k < 12; k++) {
+        run->onPulse(us += 8000);
+    }
+    for (int k = 0; k < 100; k++) {
+        run->onPulse(us += 3700);
+    }
+    for (int k = 0; k < 30; k++) {
+        run->onSample(200);
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    run->setCapture(nullptr);
+    int flagged = 0;
+    for (uint16_t i = 0; i < cap.edges; i++) {
+        if (cap.cls[i] & VDM_EDGE_RESYNC_FLAG) {
+            flagged++;
+            TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[i] & 0x7Fu);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, flagged);
+    TEST_ASSERT_EQUAL_UINT16(3, cap.samples);
+}
+
 static void test_holdoff_waits_for_the_average(void)
 {
     TEST_ASSERT_TRUE(run->start(params()));
@@ -390,6 +457,8 @@ int main(void)
     RUN_TEST(test_target_reached_counts_coast_pulses);
     RUN_TEST(test_pulse_interval_statistics_and_holdoff);
     RUN_TEST(test_holdoff_waits_for_the_average);
+    RUN_TEST(test_capture_classes);
+    RUN_TEST(test_capture_resync_flag);
     RUN_TEST(test_resync_after_slow_start);
     RUN_TEST(test_resync_after_fast_start);
     RUN_TEST(test_missed_pulse_pattern);

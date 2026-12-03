@@ -11,6 +11,7 @@
 #include <math.h>
 #include <time.h>
 
+#include "app/capture_store.h"
 #include "app/control.h"
 #include "app/mqtt.h"
 #include "app/network.h"
@@ -342,6 +343,23 @@ void handleState()
     doc["device"] = config().device.name;
     doc["config"] = settingsLoadInfo();
     doc["move_seq"] = m.move_seq;
+    if (m.capture_valid) {
+        const vdm_capture_info_t &ci = m.capture;
+        JsonObject cap = doc.createNestedObject("capture");
+        static const char *const kStates[] = {"idle", "armed", "recording", "done"};
+        cap["state"] = kStates[ci.state <= VDM_CAPTURE_STATE_LAST ? ci.state : 0];
+        if (ci.channel < VDM_MAX_CHANNELS) {
+            cap["ch"] = ci.channel;
+        }
+        cap["seq"] = ci.seq;
+        cap["runs"] = ci.runs;
+        cap["edges"] = ci.edges;
+        cap["samples"] = ci.samples;
+        cap["overflow"] = ci.overflow != 0;
+        cap["got"] = m.capture_edges_got + m.capture_samples_got;
+        vdm_capture_info_t si;
+        cap["ready"] = m.capture_complete && captureStore().info(si) && si.seq == ci.seq;
+    }
 
     JsonObject link = doc.createNestedObject("link");
     link["state"] = vdm::linkStateName(m.state);
@@ -610,6 +628,150 @@ void handleValveTest()
         err = "unknown action";
     }
     reply(ok, err);
+}
+
+/* run capture: ch=<0..11> arms the next job of the channel, ch=off disarms */
+void handleCapture()
+{
+    if (!authorized()) {
+        return;
+    }
+    String a = server.arg("ch");
+    long ch = a.toInt();
+    if (a == "off") {
+        ch = VDM_CAPTURE_OFF;
+    } else if (!server.hasArg("ch") || ch < 0 || ch >= VDM_MAX_CHANNELS) {
+        reply(false, "ch 0..11 or off required");
+        return;
+    }
+    reply(command(CommandType::CaptureArm, 0, static_cast<uint8_t>(ch)), "queue full");
+}
+
+const char *edgeClass(uint8_t c)
+{
+    switch (c & 0x7Fu) {
+    case VDM_EDGE_COUNTED:
+        return "counted";
+    case VDM_EDGE_IGNORED:
+        return "ignored";
+    case VDM_EDGE_ADDED:
+        return "added";
+    case VDM_EDGE_COAST:
+        return "coast";
+    case VDM_EDGE_COAST_IGNORED:
+        return "coast_ignored";
+    default:
+        return "?";
+    }
+}
+
+void csvPos(char *out, size_t len, uint16_t p)
+{
+    if (p == VDM_POS_UNKNOWN) {
+        snprintf(out, len, "?");
+    } else {
+        snprintf(out, len, "%u.%u", p / 10u, p % 10u);
+    }
+}
+
+/* the last complete capture as CSV: runs, edges, current */
+void handleCaptureCsv()
+{
+    if (!authorized()) {
+        return;
+    }
+    vdm_capture_info_t ci;
+    if (!captureStore().info(ci)) {
+        server.send(404, "text/plain", "no capture");
+        return;
+    }
+    static const char *const kJobs[] = {"move", "reference", "calibration", "detection"};
+    static const char *const kEnds[] = {"target",  "endstop",   "open_circuit", "overcurrent",
+                                        "timeout", "no_pulses", "aborted"};
+    char name[64];
+    snprintf(name, sizeof(name), "attachment; filename=\"capture_valve%u_%u.csv\"", ci.channel + 1u,
+             ci.seq);
+    server.sendHeader("Content-Disposition", name);
+    server.sendHeader("Cache-Control", "no-cache");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv", "");
+    static char buf[1536];
+    int n = snprintf(buf, sizeof(buf),
+                     "# VdMot run capture\n# seq,valve,runs,edges,samples,overflow,sample_ms\n"
+                     "# %u,%u,%u,%u,%u,%u,%u\n\nruns\nrun,job,dir,end,from,to,edge_start,"
+                     "sample_start\n",
+                     ci.seq, ci.channel + 1u, ci.runs, ci.edges, ci.samples, ci.overflow,
+                     VDM_CAPTURE_SAMPLE_MS);
+    server.sendContent(buf, n);
+    for (uint8_t r = 0; r < ci.runs; r++) {
+        const vdm_capture_run_t &run = ci.run[r];
+        char from[8], to[8];
+        csvPos(from, sizeof(from), run.from);
+        csvPos(to, sizeof(to), run.to);
+        n = snprintf(buf, sizeof(buf), "%u,%s,%s,%s,%s,%s,%u,%u\n", r,
+                     run.job <= VDM_JOB_LAST ? kJobs[run.job] : "?", run.open ? "open" : "close",
+                     run.end <= VDM_RUN_LAST ? kEnds[run.end] : "?", from, to, run.edge_start,
+                     run.sample_start);
+        server.sendContent(buf, n);
+    }
+
+    /* edges: t_us since the start of the run (sum of the intervals) */
+    server.sendContent("\nedges\nrun,index,t_us,iv_us,class,resync\n");
+    constexpr uint16_t kBatch = 32;
+    uint16_t iv[kBatch];
+    uint8_t cls[kBatch];
+    uint8_t run = 0;
+    uint32_t t = 0;
+    for (uint16_t off = 0; off < ci.edges;) {
+        uint16_t got = captureStore().edges(ci.seq, off, kBatch, iv, cls);
+        if (got == 0) {
+            server.sendContent("# aborted: a new capture arrived\n");
+            break;
+        }
+        n = 0;
+        for (uint16_t k = 0; k < got; k++) {
+            uint16_t i = static_cast<uint16_t>(off + k);
+            while (run + 1u < ci.runs && i >= ci.run[run + 1u].edge_start) {
+                run++;
+                t = 0;
+            }
+            if (run < ci.runs && i == ci.run[run].edge_start) {
+                t = 0;
+            }
+            t += iv[k];
+            n += snprintf(buf + n, sizeof(buf) - n, "%u,%u,%lu,%u,%s,%u\n", run, i,
+                          static_cast<unsigned long>(t), iv[k], edgeClass(cls[k]),
+                          (cls[k] & VDM_EDGE_RESYNC_FLAG) ? 1u : 0u);
+        }
+        server.sendContent(buf, n);
+        off = static_cast<uint16_t>(off + got);
+    }
+
+    server.sendContent("\ncurrent\nrun,index,t_ms,ma\n");
+    int16_t ma[kBatch];
+    run = 0;
+    for (uint16_t off = 0; off < ci.samples;) {
+        uint16_t got = captureStore().samples(ci.seq, off, kBatch, ma);
+        if (got == 0) {
+            server.sendContent("# aborted: a new capture arrived\n");
+            break;
+        }
+        n = 0;
+        for (uint16_t k = 0; k < got; k++) {
+            uint16_t i = static_cast<uint16_t>(off + k);
+            while (run + 1u < ci.runs && i >= ci.run[run + 1u].sample_start) {
+                run++;
+            }
+            uint16_t first = run < ci.runs ? ci.run[run].sample_start : 0;
+            int v = ma[k];
+            n += snprintf(buf + n, sizeof(buf) - n, "%u,%u,%lu,%s%d.%d\n", run, i,
+                          static_cast<unsigned long>((i - first + 1u) * VDM_CAPTURE_SAMPLE_MS),
+                          v < 0 ? "-" : "", abs(v) / 10, abs(v) % 10);
+        }
+        server.sendContent(buf, n);
+        off = static_cast<uint16_t>(off + got);
+    }
+    server.sendContent("");
 }
 
 /* --- configuration ------------------------------------------------------ */
@@ -1104,6 +1266,8 @@ void webBegin()
     server.on("/api/target", HTTP_POST, handleTarget);
     server.on("/api/valvetest", HTTP_POST, handleValveTest);
     server.on("/api/moves", HTTP_GET, handleMoves);
+    server.on("/api/capture", HTTP_POST, handleCapture);
+    server.on("/api/capture.csv", HTTP_GET, handleCaptureCsv);
     server.on("/api/calibrate", HTTP_POST, [] { handleMaskCommand(CommandType::Calibrate); });
     server.on("/api/detect", HTTP_POST, [] { handleMaskCommand(CommandType::Detect); });
     server.on("/api/stop", HTTP_POST, [] { handleMaskCommand(CommandType::Stop); });

@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #include "core/ports.h"
+#include "core/run_capture.h"
 #include "vdm/link.h"
 
 namespace vdm
@@ -101,6 +102,12 @@ class MotorRun
     /* Arms a run. The caller enables the motor driver right afterwards.
      * Returns false if a run is still active or not yet released. */
     bool start(const RunParams &params);
+    /* Records the edges and the current of the next runs into `c`
+     * (appended), nullptr stops recording. Only while no run is active. */
+    void setCapture(RunCapture *c)
+    {
+        capture_ = c;
+    }
     /* Requests a stop; the run then ends with RunOutcome::Aborted. */
     void abort();
     /* True once the run has ended and coasting is over. */
@@ -138,6 +145,7 @@ class MotorRun
     void histogram(uint32_t iv, uint32_t avg);
     void windowEdge();
     void countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t extra);
+    void captureEdge(uint32_t iv, uint8_t cls, uint16_t resync_before);
     void setThreshold(uint16_t ref_ma10);
 
     MotorPort &port_;
@@ -181,6 +189,9 @@ class MotorRun
     uint16_t rejected_ = 0;
     uint16_t inserted_ = 0;
     uint16_t resync_ = 0;
+    RunCapture *capture_ = nullptr;
+    bool edge_seen_ = false;
+    uint32_t last_edge_us_ = 0; /* last edge, counted or not */
     /* plausibility window of the typical interval */
     uint8_t win_edges_ = 0;
     uint8_t win_rej_ = 0;  /* ignored edges */

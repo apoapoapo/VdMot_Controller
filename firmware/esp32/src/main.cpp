@@ -12,6 +12,7 @@
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 
+#include "app/capture_store.h"
 #include "app/control.h"
 #include "app/link_task.h"
 #include "app/mqtt.h"
@@ -33,6 +34,7 @@ void setup()
         LittleFS.begin(true);
     }
     app::sharedInit();
+    app::captureStoreInit();
     {
         static const char *const kReasons[] = {"unknown",    "power-on",  "external", "software",
                                                "crash",      "watchdog",  "watchdog", "watchdog",

@@ -77,6 +77,86 @@ bool LinkClient::setChannels(uint16_t mask)
     return enqueueMask(VDM_MSG_SET_CHANNELS, mask);
 }
 
+bool LinkClient::captureArm(uint8_t channel)
+{
+    uint8_t b[1];
+    size_t n = 0;
+    if (!vdm_enc_capture_arm(channel, b, sizeof(b), &n)) {
+        return false;
+    }
+    return enqueue(VDM_MSG_CAPTURE, b, n);
+}
+
+void LinkClient::captureStop()
+{
+    cap_part_ = 0;
+    model_.capture_fetching = false;
+}
+
+void LinkClient::onCaptureInfo(const vdm_capture_info_t &info)
+{
+    bool same = model_.capture_valid && model_.capture.seq == info.seq;
+    model_.capture = info;
+    model_.capture_valid = true;
+    if (info.state != VDM_CAPTURE_DONE) {
+        if (!same) {
+            model_.capture_complete = false;
+        }
+        captureStop();
+        return;
+    }
+    if (capture_sink_ == nullptr || (same && (model_.capture_complete || cap_part_ != 0))) {
+        return;
+    }
+    /* fetch the edges, then the samples */
+    model_.capture_complete = false;
+    model_.capture_fetching = true;
+    model_.capture_edges_got = 0;
+    model_.capture_samples_got = 0;
+    cap_part_ = VDM_CAPTURE_PART_EDGES;
+    cap_off_ = 0;
+    capture_sink_->captureBegin(info);
+    if (info.edges == 0) {
+        cap_part_ = VDM_CAPTURE_PART_SAMPLES;
+    }
+    if (info.samples == 0 && cap_part_ == VDM_CAPTURE_PART_SAMPLES) {
+        captureStop();
+        model_.capture_complete = true;
+        capture_sink_->captureEnd(info);
+    }
+}
+
+void LinkClient::onCaptureChunk(uint8_t status, const uint8_t *body, size_t len)
+{
+    if (cap_part_ == 0 || capture_sink_ == nullptr) {
+        return;
+    }
+    static vdm_capture_chunk_t c;
+    const vdm_capture_info_t &info = model_.capture;
+    if (status != VDM_OK || vdm_dec_capture_chunk(body, len, &c) != VDM_OK || c.seq != info.seq ||
+        c.part != cap_part_ || c.offset != cap_off_ || c.count == 0) {
+        /* a new capture or an error: the event of the new one restarts it */
+        captureStop();
+        return;
+    }
+    capture_sink_->captureChunk(c);
+    cap_off_ = static_cast<uint16_t>(cap_off_ + c.count);
+    if (cap_part_ == VDM_CAPTURE_PART_EDGES) {
+        model_.capture_edges_got = cap_off_;
+        if (cap_off_ >= info.edges) {
+            cap_part_ = VDM_CAPTURE_PART_SAMPLES;
+            cap_off_ = 0;
+        }
+    } else {
+        model_.capture_samples_got = cap_off_;
+    }
+    if (cap_part_ == VDM_CAPTURE_PART_SAMPLES && cap_off_ >= info.samples) {
+        captureStop();
+        model_.capture_complete = true;
+        capture_sink_->captureEnd(info);
+    }
+}
+
 bool LinkClient::sensorScan()
 {
     return enqueue(VDM_MSG_SENSOR_SCAN, nullptr, 0);
@@ -173,6 +253,16 @@ bool LinkClient::pollDue(uint32_t now_ms, Request &r)
         next_states_ms_ = now_ms + kPollStatesMs;
         r.msg = VDM_MSG_GET_VALVE_STATES;
         return true;
+    }
+    if (cap_part_ != 0) {
+        vdm_get_capture_t g = {cap_part_, cap_off_};
+        size_t n = 0;
+        if (vdm_enc_get_capture(&g, r.payload, sizeof(r.payload), &n)) {
+            r.msg = VDM_MSG_GET_CAPTURE;
+            r.len = static_cast<uint8_t>(n);
+            return true;
+        }
+        captureStop();
     }
     if (sensor_fetch_ >= 0) {
         r.msg = VDM_MSG_GET_SENSORS;
@@ -353,6 +443,7 @@ void LinkClient::onConnected(uint32_t now_ms)
     next_detail_ms_ = now_ms;
     sensor_fetch_ = 0;
     desired_dirty_ |= desired_valid_; /* resend what the user asked for */
+    captureStop();                    /* the STM32 may have restarted */
 }
 
 void LinkClient::setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms)
@@ -489,6 +580,18 @@ void LinkClient::onResponse(const vdm_frame_t &f, uint32_t now_ms)
         }
         return;
     }
+    case VDM_MSG_CAPTURE: {
+        vdm_capture_info_t ci;
+        if (status == VDM_OK && vdm_dec_capture_info(body, body_len, &ci) == VDM_OK) {
+            onCaptureInfo(ci);
+        } else if (status != VDM_OK) {
+            setError("capture", status, detail, now_ms);
+        }
+        return;
+    }
+    case VDM_MSG_GET_CAPTURE:
+        onCaptureChunk(status, body, body_len);
+        return;
     case VDM_MSG_GET_SYSTEM_CONFIG:
         if (status == VDM_OK &&
             vdm_dec_system_config(body, body_len, &model_.sys, nullptr) == VDM_OK) {
@@ -659,6 +762,13 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         model_.addLog(now_ms, VDM_LOG_WARN, kMsg, sizeof(kMsg) - 1);
         /* the STM32 kept the failsafe targets: send ours again */
         desired_dirty_ |= desired_valid_;
+        return;
+    }
+    case VDM_EVT_CAPTURE: {
+        vdm_capture_info_t ci;
+        if (vdm_dec_capture_info(f.payload, f.len, &ci) == VDM_OK) {
+            onCaptureInfo(ci);
+        }
         return;
     }
     case VDM_EVT_MOVE: {

@@ -371,6 +371,86 @@ uint8_t runEnd(RunOutcome o)
 
 } // namespace
 
+bool ValveManager::armCapture(uint8_t ch)
+{
+    if (capture_ == nullptr) {
+        return false;
+    }
+    if (ch == VDM_CAPTURE_OFF) {
+        if (cap_info_.state != VDM_CAPTURE_DONE) {
+            cap_info_.state = VDM_CAPTURE_IDLE;
+            cap_info_.channel = VDM_CAPTURE_OFF;
+        }
+    } else if (cap_info_.state != VDM_CAPTURE_RECORDING) {
+        cap_info_.state = VDM_CAPTURE_ARMED;
+        cap_info_.channel = ch;
+    } else {
+        return false;
+    }
+    cap_changed_ = true;
+    return true;
+}
+
+vdm_capture_info_t ValveManager::captureInfo() const
+{
+    return cap_info_;
+}
+
+void ValveManager::captureRunStart()
+{
+    cap_run_active_ = false;
+    run_.setCapture(nullptr);
+    if (capture_ == nullptr || cap_info_.channel != job_ch_) {
+        return;
+    }
+    if (cap_info_.state == VDM_CAPTURE_ARMED) {
+        capture_->clear();
+        cap_info_.seq++;
+        cap_info_.state = VDM_CAPTURE_RECORDING;
+        cap_info_.runs = 0;
+        cap_info_.overflow = 0;
+        cap_info_.edges = 0;
+        cap_info_.samples = 0;
+        cap_changed_ = true;
+    }
+    if (cap_info_.state != VDM_CAPTURE_RECORDING || cap_info_.runs >= VDM_CAPTURE_RUNS ||
+        capture_->overflow) {
+        return;
+    }
+    vdm_capture_run_t &run = cap_info_.run[cap_info_.runs];
+    run = vdm_capture_run_t{};
+    run.edge_start = capture_->edges;
+    run.sample_start = capture_->samples;
+    run.from = run_start_pos_;
+    run.to = VDM_POS_UNKNOWN;
+    run_.setCapture(capture_);
+    cap_run_active_ = true;
+}
+
+void ValveManager::captureRunDone(const vdm_evt_move_t &e, bool job_done)
+{
+    run_.setCapture(nullptr);
+    if (cap_info_.state != VDM_CAPTURE_RECORDING || cap_info_.channel != e.channel) {
+        cap_run_active_ = false;
+        return;
+    }
+    if (cap_run_active_ && cap_info_.runs > 0) {
+        vdm_capture_run_t &run = cap_info_.run[cap_info_.runs - 1u];
+        run.job = e.job;
+        run.open = e.open;
+        run.end = e.end;
+        run.to = e.to;
+    }
+    cap_run_active_ = false;
+    cap_info_.edges = capture_->edges;
+    cap_info_.samples = capture_->samples;
+    cap_info_.overflow = capture_->overflow ? 1u : 0u;
+    if (job_done) {
+        cap_info_.state = VDM_CAPTURE_DONE;
+        cap_changed_ = true;
+    }
+}
+
 void ValveManager::pushMoveEvent(const RunResult &r)
 {
     const Channel &c = ch_[job_ch_];
@@ -419,6 +499,7 @@ void ValveManager::pushMoveEvent(const RunResult &r)
     }
     move_events_[(move_head_ + move_count_) % kMoveEventQueue] = e;
     move_count_++;
+    last_move_event_ = e;
 }
 
 bool ValveManager::popMoveEvent(vdm_evt_move_t &evt)
@@ -584,9 +665,15 @@ void ValveManager::beginRun(uint32_t now_ms)
     run_dir_ = job_dir_;
     run_start_target_pulses_ = run_target_pulses_;
     last_live_ms_ = now_ms;
+    captureRunStart();
     if (!run_.start(p)) {
         /* cannot happen in normal operation; retry on the next tick */
+        run_.setCapture(nullptr);
+        cap_run_active_ = false;
         return;
+    }
+    if (cap_run_active_) {
+        cap_info_.runs++;
     }
     motor_.enable(job_ch_);
     step_ = Step::Running;
@@ -736,6 +823,7 @@ void ValveManager::onRunDone(const RunResult &r, uint32_t now_ms)
     }
 
     pushMoveEvent(r);
+    captureRunDone(last_move_event_, !continue_job);
 
     if (continue_job) {
         motor_.select(job_ch_, job_dir_);

@@ -87,6 +87,10 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <div class=vtsteps><button onclick="vtStep(-50)">−5</button><button onclick="vtStep(-10)">−1</button><button onclick="vtStep(-5)">−0.5</button>
 <button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
 <div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div></div>
+<h2 style="margin-top:12px">Record a job</h2>
+<p class="intro">Records every pulse edge and the motor current of the next job of the selected valve (a calibration: all its runs; a move: one run), to analyse the pulse detection. Afterwards the ESP32 fetches the data from the STM32 (a few seconds); then it can be downloaded as CSV. Regulation is not interrupted.</p>
+<div class="row"><button onclick="capArm()">Record next job</button><button onclick="capOff()" id=capoffb disabled>Cancel</button><a id=capdl href="/api/capture.csv" style="display:none"><button>Download CSV</button></a></div>
+<div id=capst class=mut>No recording.</div>
 <h2 style="margin-top:12px" title="reported by the STM32 after every motor run">Runs of the selected valve</h2>
 <p class="intro">Pulses: counted while driven + after switching off (requested). Intervals between the pulses min / mean / max; <i>short</i> (below half the average) are extra edges of the pulse detection and are ignored, <i>long</i> (above 1.6 times the typical interval) are missed pulses, up to 2.6 times one pulse is added – a few long ones at an endstop are normal (the motor slows down). <i>re-synced</i>: the typical interval was off by about a factor of two (e.g. from a slow start) and was learned again; the pulses ignored or added because of it are corrected.</p>
 <div id=vtmoves class=mut>No runs yet</div></section>
@@ -470,7 +474,14 @@ b.addEventListener('pointerdown',e=>{e.preventDefault();if(vtDown||vtCh<0)return
 b.addEventListener('contextmenu',e=>e.preventDefault())}
 vtHold('vtopen',1);vtHold('vtclose',-1);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)vtUp()});window.addEventListener('blur',vtUp);
-function renderVt(s){vtCh=s.ctl.valves.findIndex(v=>v.test);
+function capArm(){if($('vtch').value==='')return;post('capture',{ch:$('vtch').value}).then(j=>{if(!j.ok)toast(j.error||'failed');refresh()})}
+function capOff(){post('capture',{ch:'off'}).then(()=>refresh())}
+function renderCap(c){let t='No recording.';if(c){const v='valve '+(c.ch+1);
+if(c.state==='armed')t=`Waiting for the next job of ${v}, e.g. “Calibrate” or a move in the valve test.`;
+else if(c.state==='recording')t=`Recording ${v} …`;
+else if(c.state==='done')t=c.ready?`Recorded: ${v}, ${c.runs} run(s), ${c.edges} edges, ${c.samples} current samples`+(c.overflow?' – buffer full, the rest of the job is missing':''):`Fetching from the STM32: ${Math.round(c.got*100/Math.max(1,c.edges+c.samples))} %`}
+$('capst').textContent=t;$('capdl').style.display=c&&c.ready?'':'none';$('capoffb').disabled=!c||c.state!=='armed'}
+function renderVt(s){vtCh=s.ctl.valves.findIndex(v=>v.test);renderCap(s.capture);
 const o=s.valves.filter(v=>v.mode!==0).map(v=>`<option value=${v.ch}>Valve ${v.ch+1}${s.ctl.valves[v.ch].name?' – '+esc(s.ctl.valves[v.ch].name):''}</option>`).join('');
 if(o!==vtOpts){const k=$('vtch').value;$('vtch').innerHTML=o;vtOpts=o;if(k!=='')$('vtch').value=k}
 if(vtCh>=0)$('vtch').value=vtCh;$('vtch').disabled=vtCh>=0;$('vtendb').disabled=vtCh<0;$('vtbox').style.display=vtCh>=0?'':'none';

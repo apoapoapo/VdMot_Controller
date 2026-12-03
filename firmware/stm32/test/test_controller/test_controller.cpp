@@ -259,6 +259,78 @@ static void test_target_calibration_and_events(void)
     }
 }
 
+static void test_capture_requests(void)
+{
+    sim::FakeEeprom e;
+    Rig r(e);
+    r.hello();
+    uint8_t ch = 0;
+    vdm_get_capture_t g = {VDM_CAPTURE_PART_EDGES, 0};
+    uint8_t gb[VDM_GET_CAPTURE_LEN];
+    size_t gn = 0;
+    TEST_ASSERT_TRUE(vdm_enc_get_capture(&g, gb, sizeof(gb), &gn));
+    /* no capture buffer */
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_STATE, r.request(VDM_MSG_CAPTURE, &ch, 1).at(0));
+    static vdm::RunCapture cap;
+    r.vm.setCaptureBuffer(&cap);
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, r.setTarget(0, 420).at(0));
+    TEST_ASSERT_TRUE(r.settle());
+
+    std::vector<uint8_t> resp = r.request(VDM_MSG_CAPTURE, &ch, 1);
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, resp.at(0));
+    vdm_capture_info_t ci;
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_info(resp.data() + 1, resp.size() - 1, &ci));
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_ARMED, ci.state);
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_STATE, r.request(VDM_MSG_GET_CAPTURE, gb, gn).at(0));
+
+    size_t before = r.esp.frames.size();
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, r.setTarget(0, 200).at(0));
+    TEST_ASSERT_TRUE(r.settle());
+    int events = 0;
+    for (size_t i = before; i < r.esp.frames.size(); i++) {
+        const Frame &f = r.esp.frames[i];
+        if (f.kind == VDM_KIND_EVENT && f.msg == VDM_EVT_CAPTURE) {
+            TEST_ASSERT_EQUAL(VDM_OK,
+                              vdm_dec_capture_info(f.payload.data(), f.payload.size(), &ci));
+            events++;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(2, events); /* recording, done */
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, ci.state);
+    TEST_ASSERT_TRUE(ci.edges > VDM_CAPTURE_EDGES_PER_MSG);
+
+    /* read all edges in chunks */
+    static vdm_capture_chunk_t c;
+    uint16_t off = 0;
+    while (off < ci.edges) {
+        g.offset = off;
+        TEST_ASSERT_TRUE(vdm_enc_get_capture(&g, gb, sizeof(gb), &gn));
+        resp = r.request(VDM_MSG_GET_CAPTURE, gb, gn);
+        TEST_ASSERT_EQUAL_UINT8(VDM_OK, resp.at(0));
+        TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_chunk(resp.data() + 1, resp.size() - 1, &c));
+        TEST_ASSERT_EQUAL_UINT16(ci.seq, c.seq);
+        TEST_ASSERT_EQUAL_UINT16(off, c.offset);
+        TEST_ASSERT_TRUE(c.count > 0);
+        for (uint8_t i = 0; i < c.count; i++) {
+            TEST_ASSERT_EQUAL_UINT16(cap.iv_us[off + i], c.iv_us[i]);
+        }
+        off = static_cast<uint16_t>(off + c.count);
+    }
+    TEST_ASSERT_EQUAL_UINT16(ci.edges, off);
+    g.offset = static_cast<uint16_t>(ci.edges + 1u);
+    TEST_ASSERT_TRUE(vdm_enc_get_capture(&g, gb, sizeof(gb), &gn));
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_RANGE, r.request(VDM_MSG_GET_CAPTURE, gb, gn).at(0));
+
+    g.part = VDM_CAPTURE_PART_SAMPLES;
+    g.offset = 0;
+    TEST_ASSERT_TRUE(vdm_enc_get_capture(&g, gb, sizeof(gb), &gn));
+    resp = r.request(VDM_MSG_GET_CAPTURE, gb, gn);
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, resp.at(0));
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_capture_chunk(resp.data() + 1, resp.size() - 1, &c));
+    TEST_ASSERT_TRUE(c.count > 0);
+    TEST_ASSERT_TRUE(c.ma10[c.count - 1] != 0); /* signed: closing is negative */
+}
+
 static void test_retransmission_is_not_executed_twice(void)
 {
     sim::FakeEeprom e;
@@ -486,6 +558,7 @@ int main(void)
     RUN_TEST(test_boot_event_until_hello);
     RUN_TEST(test_target_calibration_and_events);
     RUN_TEST(test_retransmission_is_not_executed_twice);
+    RUN_TEST(test_capture_requests);
     RUN_TEST(test_config_validation_and_crc);
     RUN_TEST(test_disabled_channel_and_unknown_message);
     RUN_TEST(test_failsafe_opens_and_ends_on_request);

@@ -166,6 +166,63 @@ static void test_move_events(void)
     TEST_ASSERT_TRUE(e.iv_min_10us <= e.iv_mean_10us && e.iv_mean_10us <= e.iv_max_10us);
 }
 
+static void test_capture_of_one_job(void)
+{
+    static vdm::RunCapture cap;
+    Rig r;
+    TEST_ASSERT_FALSE(r.vm.armCapture(0)); /* no buffer */
+    r.vm.setCaptureBuffer(&cap);
+    r.vm.setTarget(0, 500);
+    TEST_ASSERT_TRUE(r.settle());
+    vdm_evt_move_t e;
+    while (r.vm.popMoveEvent(e)) {
+    }
+    TEST_ASSERT_TRUE(r.vm.armCapture(0));
+    TEST_ASSERT_TRUE(r.vm.takeCaptureChanged());
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_ARMED, r.vm.captureInfo().state);
+    uint16_t from = st(r, 0).actual;
+    r.vm.setTarget(0, 300);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_TRUE(r.vm.popMoveEvent(e));
+    vdm_capture_info_t ci = r.vm.captureInfo();
+    TEST_ASSERT_TRUE(r.vm.takeCaptureChanged());
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, ci.state);
+    TEST_ASSERT_EQUAL_UINT16(1, ci.seq);
+    TEST_ASSERT_EQUAL_UINT8(1, ci.runs);
+    TEST_ASSERT_EQUAL_UINT8(0, ci.overflow);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_MOVE, ci.run[0].job);
+    TEST_ASSERT_EQUAL_UINT8(0, ci.run[0].open);
+    TEST_ASSERT_EQUAL_UINT8(VDM_RUN_TARGET, ci.run[0].end);
+    TEST_ASSERT_EQUAL_UINT16(from, ci.run[0].from);
+    TEST_ASSERT_EQUAL_UINT16(st(r, 0).actual, ci.run[0].to);
+    /* the simulation gives no extra edges: every edge is a pulse */
+    TEST_ASSERT_EQUAL_UINT16(e.pulses + e.coast_pulses, ci.edges);
+    TEST_ASSERT_UINT16_WITHIN(2, e.duration_ms / VDM_CAPTURE_SAMPLE_MS, ci.samples);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[0]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COAST, cap.cls[ci.edges - 1u]);
+
+    /* the next job of the channel is not recorded any more */
+    r.vm.setTarget(0, 600);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_EQUAL_UINT16(ci.edges, r.vm.captureInfo().edges);
+
+    /* a calibration: home, close and open run; the buffer runs full */
+    TEST_ASSERT_TRUE(r.vm.armCapture(0));
+    r.vm.calibrate(1);
+    TEST_ASSERT_TRUE(r.settle());
+    ci = r.vm.captureInfo();
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, ci.state);
+    TEST_ASSERT_EQUAL_UINT16(2, ci.seq);
+    TEST_ASSERT_EQUAL_UINT8(3, ci.runs);
+    TEST_ASSERT_EQUAL_UINT8(1, ci.overflow);
+    TEST_ASSERT_EQUAL_UINT16(VDM_CAPTURE_MAX_EDGES, ci.edges);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_CALIBRATE, ci.run[1].job);
+    TEST_ASSERT_EQUAL_UINT8(0, ci.run[1].open);
+    TEST_ASSERT_EQUAL_UINT8(1, ci.run[2].open);
+    TEST_ASSERT_TRUE(ci.run[1].edge_start > 0);
+    TEST_ASSERT_TRUE(ci.run[2].edge_start > ci.run[1].edge_start + 4900u);
+}
+
 static void test_small_steps_are_skipped(void)
 {
     Rig r;
@@ -437,6 +494,7 @@ int main(void)
     RUN_TEST(test_random_moves_do_not_drift);
     RUN_TEST(test_endpoints_run_into_endstop);
     RUN_TEST(test_move_events);
+    RUN_TEST(test_capture_of_one_job);
     RUN_TEST(test_small_steps_are_skipped);
     RUN_TEST(test_only_one_motor_at_a_time_and_all_channels_served);
     RUN_TEST(test_not_connected_channel);

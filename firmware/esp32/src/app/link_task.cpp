@@ -7,6 +7,7 @@
 #include <LittleFS.h>
 #include <esp_task_wdt.h>
 
+#include "app/capture_store.h"
 #include "app/shared.h"
 #include "core/link_client.h"
 #include "core/stm32_flasher.h"
@@ -208,6 +209,9 @@ void execute(const Command &c)
     case CommandType::FlashStm32:
         flashStm32();
         break;
+    case CommandType::CaptureArm:
+        client->captureArm(c.channel);
+        break;
     }
 }
 
@@ -216,6 +220,7 @@ void linkTask(void *)
     esp_task_wdt_add(nullptr);
     static vdm::LinkClient c(sink);
     client = &c;
+    c.setCaptureSink(&captureStore());
     uint32_t last_publish = 0;
 
     for (;;) {

@@ -221,6 +221,13 @@ void Controller::sendEvents(uint32_t now_ms)
         }
     }
 
+    if (valves_.takeCaptureChanged()) {
+        vdm_capture_info_t ci = valves_.captureInfo();
+        if (vdm_enc_capture_info(&ci, buf, sizeof(buf), &n)) {
+            link_.sendEvent(VDM_EVT_CAPTURE, buf, n);
+        }
+    }
+
     evt_pending_ |= valves_.takeChanged();
     for (uint8_t ch = 0; ch < VDM_MAX_CHANNELS && evt_pending_ != 0; ch++) {
         uint16_t bit = static_cast<uint16_t>(1u << ch);
@@ -541,6 +548,59 @@ size_t Controller::handleRequest(uint8_t msg, const uint8_t *p, size_t len, uint
         sensors_.clearStats();
         system_.clearDiag();
         return ok(resp, cap);
+
+    case VDM_MSG_CAPTURE: {
+        uint8_t ch;
+        st = vdm_dec_capture_arm(p, len, &ch);
+        if (st != VDM_OK) {
+            return error(resp, cap, st);
+        }
+        if (!valves_.armCapture(ch)) {
+            return error(resp, cap, VDM_ERR_STATE);
+        }
+        (void)valves_.takeCaptureChanged(); /* the response carries the state */
+        vdm_capture_info_t ci = valves_.captureInfo();
+        vdm_enc_capture_info(&ci, body, sizeof(body), &n);
+        return ok(resp, cap, body, n);
+    }
+
+    case VDM_MSG_GET_CAPTURE: {
+        vdm_get_capture_t g;
+        st = vdm_dec_get_capture(p, len, &g);
+        if (st != VDM_OK) {
+            return error(resp, cap, st);
+        }
+        vdm_capture_info_t ci = valves_.captureInfo();
+        const RunCapture *rc = valves_.captureBuffer();
+        if (ci.state != VDM_CAPTURE_DONE || rc == nullptr) {
+            return error(resp, cap, VDM_ERR_STATE);
+        }
+        bool edges = g.part == VDM_CAPTURE_PART_EDGES;
+        uint16_t total = edges ? ci.edges : ci.samples;
+        if (g.offset > total) {
+            return error(resp, cap, VDM_ERR_RANGE, 1);
+        }
+        static vdm_capture_chunk_t c;
+        c.seq = ci.seq;
+        c.part = g.part;
+        c.offset = g.offset;
+        uint16_t max = edges ? VDM_CAPTURE_EDGES_PER_MSG : VDM_CAPTURE_SAMPLES_PER_MSG;
+        uint16_t left = static_cast<uint16_t>(total - g.offset);
+        c.count = static_cast<uint8_t>(left < max ? left : max);
+        for (uint16_t i = 0; i < c.count; i++) {
+            uint16_t k = static_cast<uint16_t>(g.offset + i);
+            if (edges) {
+                c.iv_us[i] = rc->iv_us[k];
+                c.cls[i] = rc->cls[k];
+            } else {
+                c.ma10[i] = rc->ma10[k];
+            }
+        }
+        if (!vdm_enc_capture_chunk(&c, body, sizeof(body), &n)) {
+            return error(resp, cap, VDM_ERR_INTERNAL);
+        }
+        return ok(resp, cap, body, n);
+    }
 
     default:
         return error(resp, cap, VDM_ERR_UNKNOWN_MSG);

@@ -96,6 +96,8 @@ struct Stm {
         for (int ch = 2; ch < 12; ch++)
             board.v[ch].connected = false;
         board.v[0].x = x0;
+        static vdm::RunCapture capture;
+        vm.setCaptureBuffer(&capture);
         for (uint32_t i = 0; i < 3; i++) {
             sim::OwDevice d = sim::makeDevice(vdm::onewire::kFamilyDs18b20, 0x40 + i);
             d.temp_mc = 21000 + (int32_t)i * 100;
@@ -229,6 +231,73 @@ static void test_target_via_link(void)
     TEST_ASSERT_EQUAL_UINT8(VDM_JOB_MOVE, mv.job);
     TEST_ASSERT_EQUAL_UINT16(650, mv.target);
     TEST_ASSERT_EQUAL_UINT16(s.actual, mv.to);
+}
+
+struct TestSink : vdm::CaptureSink {
+    vdm_capture_info_t info{};
+    std::vector<uint16_t> iv;
+    std::vector<uint8_t> cls;
+    std::vector<int16_t> ma10;
+    int begins = 0;
+    int ends = 0;
+    void captureBegin(const vdm_capture_info_t &i) override
+    {
+        info = i;
+        iv.clear();
+        cls.clear();
+        ma10.clear();
+        begins++;
+    }
+    void captureChunk(const vdm_capture_chunk_t &c) override
+    {
+        for (uint8_t k = 0; k < c.count; k++) {
+            if (c.part == VDM_CAPTURE_PART_EDGES) {
+                iv.push_back(c.iv_us[k]);
+                cls.push_back(c.cls[k]);
+            } else {
+                ma10.push_back(c.ma10[k]);
+            }
+        }
+    }
+    void captureEnd(const vdm_capture_info_t &) override
+    {
+        ends++;
+    }
+};
+
+static void test_capture_via_link(void)
+{
+    Rig r;
+    TestSink sink;
+    r.client.setCaptureSink(&sink);
+    r.runMs(2000);
+    TEST_ASSERT_TRUE(r.client.setTarget(0, 650));
+    r.runMs(5u * 60u * 1000u);
+    TEST_ASSERT_TRUE(r.client.captureArm(0));
+    r.runMs(500);
+    TEST_ASSERT_TRUE(r.m().capture_valid);
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_ARMED, r.m().capture.state);
+    TEST_ASSERT_TRUE(r.client.setTarget(0, 300));
+    r.runMs(60000);
+    const vdm_capture_info_t &ci = r.m().capture;
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, ci.state);
+    TEST_ASSERT_TRUE(r.m().capture_complete);
+    TEST_ASSERT_FALSE(r.m().capture_fetching);
+    TEST_ASSERT_EQUAL_INT(1, sink.begins);
+    TEST_ASSERT_EQUAL_INT(1, sink.ends);
+    TEST_ASSERT_EQUAL_UINT8(1, ci.runs);
+    TEST_ASSERT_EQUAL_UINT8(0, ci.run[0].open);
+    TEST_ASSERT_TRUE(ci.edges > 1000);
+    TEST_ASSERT_EQUAL_size_t(ci.edges, sink.iv.size());
+    TEST_ASSERT_EQUAL_size_t(ci.samples, sink.ma10.size());
+    const vdm::RunCapture *rc = r.stm->vm.captureBuffer();
+    TEST_ASSERT_EQUAL_MEMORY(rc->iv_us, sink.iv.data(), ci.edges * sizeof(uint16_t));
+    TEST_ASSERT_EQUAL_MEMORY(rc->cls, sink.cls.data(), ci.edges);
+    TEST_ASSERT_EQUAL_MEMORY(rc->ma10, sink.ma10.data(), ci.samples * sizeof(int16_t));
+    TEST_ASSERT_EQUAL_UINT32(0, r.m().stats.timeouts);
+    /* nothing is fetched twice */
+    r.runMs(20000);
+    TEST_ASSERT_EQUAL_INT(1, sink.begins);
 }
 
 static void test_noisy_wire(void)
@@ -436,6 +505,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_handshake_and_initial_data);
     RUN_TEST(test_target_via_link);
+    RUN_TEST(test_capture_via_link);
     RUN_TEST(test_noisy_wire);
     RUN_TEST(test_stm_reboot_resends_targets);
     RUN_TEST(test_silent_stm_requests_hard_reset);

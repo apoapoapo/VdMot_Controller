@@ -193,6 +193,18 @@ duration, current and the pulse intervals with counts of suspiciously
 short and long ones. This is meant for checking the position tracking.
 The ESP32 keeps the last 32 runs of all valves (`GET /api/moves?ch=`).
 
+*Record a job* arms a capture on the STM32 (`CAPTURE`, `POST
+/api/capture` with `ch=` or `ch=off`) for the next job of the selected
+valve: every pulse edge with its interval and how it was counted, and the
+motor current every 10 ms. When the job is done (`EVT_CAPTURE`) the link
+task fetches the data in chunks (`GET_CAPTURE`, about 200 requests, a few
+seconds) into a buffer allocated on the first capture; the state and the
+progress are in `/api/state` (`capture`). `GET /api/capture.csv` returns
+the last complete capture with three sections: the runs, the edges (run,
+index, time since the start of the run, interval, class, re-sync) and the
+current (run, index, time, mA). This is meant for replaying the pulse
+detection offline.
+
 ### 4.4 Controller
 
 A PI controller per zone in `control` mode.

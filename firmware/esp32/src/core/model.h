@@ -91,6 +91,15 @@ struct Model {
     uint32_t move_seq = 0; /* number of runs received */
 
     void addMove(uint32_t ms, const vdm_evt_move_t &m);
+
+    /* run capture (CAPTURE / EVT_CAPTURE); the data itself goes to the
+     * CaptureSink of the LinkClient */
+    bool capture_valid = false;
+    vdm_capture_info_t capture{};
+    bool capture_fetching = false;
+    uint16_t capture_edges_got = 0;
+    uint16_t capture_samples_got = 0;
+    bool capture_complete = false;         /* the sink holds all data of `capture.seq` */
     const MoveEntry &move(uint8_t i) const /* 0 = oldest */
     {
         return moves[(move_head + i) % kMoveLogSize];
