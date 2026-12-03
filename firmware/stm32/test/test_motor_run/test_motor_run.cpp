@@ -115,9 +115,10 @@ static void test_pulse_interval_statistics_and_holdoff(void)
     finishCoast();
     vdm::RunResult r = run->result();
     TEST_ASSERT_EQUAL(RunOutcome::Aborted, r.outcome);
-    TEST_ASSERT_EQUAL_UINT32(46, r.pulses);
+    TEST_ASSERT_EQUAL_UINT32(47, r.pulses); /* the missed one is added */
     TEST_ASSERT_EQUAL_UINT32(1, r.coast_pulses);
     TEST_ASSERT_EQUAL_UINT16(1, r.rejected);
+    TEST_ASSERT_EQUAL_UINT16(1, r.inserted);
     TEST_ASSERT_EQUAL_UINT32(42, r.iv_count);
     TEST_ASSERT_EQUAL_UINT32(10000, r.iv_min_us);
     TEST_ASSERT_EQUAL_UINT32(20000, r.iv_max_us);
@@ -133,6 +134,30 @@ static void test_pulse_interval_statistics_and_holdoff(void)
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_hist[1]); /* 3 ms: 0.3 */
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_hist[8]); /* 20 ms: 2.0 */
     TEST_ASSERT_EQUAL_UINT16(40, r.iv_hist[4]);
+}
+
+static void test_missed_pulse_pattern(void)
+{
+    /* no edge for every fourth commutation (2.5 ms apart): intervals
+     * 2.5, 2.5, 2.5, 5 ms; 400 commutations, 300 edges */
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (int k = 1; k <= 400; k++) {
+        us += 2500;
+        if (k % 4 != 0) {
+            run->onPulse(us);
+        }
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    /* all commutations but those before the typical interval was known
+     * (and the last one, no edge follows) */
+    TEST_ASSERT_UINT32_WITHIN(4, 396, r.pulses);
+    TEST_ASSERT_UINT16_WITHIN(4, 96, r.inserted);
+    TEST_ASSERT_EQUAL_UINT16(0, r.rejected);
 }
 
 static void test_holdoff_waits_for_the_average(void)
@@ -319,6 +344,7 @@ int main(void)
     RUN_TEST(test_target_reached_counts_coast_pulses);
     RUN_TEST(test_pulse_interval_statistics_and_holdoff);
     RUN_TEST(test_holdoff_waits_for_the_average);
+    RUN_TEST(test_missed_pulse_pattern);
     RUN_TEST(test_endstop_relative_threshold);
     RUN_TEST(test_endstop_negative_current);
     RUN_TEST(test_inrush_is_blanked);

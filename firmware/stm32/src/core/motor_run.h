@@ -67,6 +67,7 @@ struct RunResult {
     uint16_t iv_long;                     /* above 1.6 times the running average: missed pulse? */
     uint16_t iv_hist[VDM_MOVE_HIST_BINS]; /* see vdm_evt_move_t */
     uint16_t rejected;                    /* edges ignored by the holdoff, not in `pulses` */
+    uint16_t inserted; /* missed pulses added (interval about twice the typical one) */
 };
 
 class MotorRun
@@ -171,6 +172,7 @@ class MotorRun
     uint16_t iv_long_ = 0;
     uint16_t iv_hist_[VDM_MOVE_HIST_BINS] = {};
     uint16_t rejected_ = 0;
+    uint16_t inserted_ = 0;
 };
 
 } // namespace vdm

@@ -508,7 +508,7 @@ Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 | `0x85` | `EVT_LINK_TIMEOUT` | `failsafe_pos` u16 | `link_timeout_s` expired; sent as soon as the ESP responds again |
 | `0x86` | `EVT_LOG` | `level` u8 (`0` error, `1` warn, `2` info, `3` debug), `text` (UTF-8, ≤ 200 bytes, not null-terminated) | diagnostic messages; the ESP forwards them to syslog or the web UI |
 
-| `0x87` | `EVT_MOVE` | see below (62 bytes) | end of every motor run (move, reference, calibration and detection runs) |
+| `0x87` | `EVT_MOVE` | see below (64 bytes) | end of every motor run (move, reference, calibration and detection runs) |
 
 `EVT_MOVE` (diagnostics of the position tracking, firmware 2.1): `channel`
 u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),
@@ -522,8 +522,9 @@ u32, `mean_ma10` u16, `peak_ma10` u16, `iv_min_10us` u16, `iv_mean_10us`
 u16, `iv_max_10us` u16 (pulse intervals while driven, without the first
 two), `iv_short` u16 and `iv_long` u16 (intervals below 1/2 and above 1.6
 times the running average: extra and missed pulses), `rejected` u16
-(edges ignored by the pulse holdoff, see below), `iv_hist` 11 × u16
-(number of intervals per class of interval / running average: < 0.25,
+(edges ignored by the pulse holdoff, see below), `inserted` u16 (missed
+pulses added, see below), `iv_hist` 11 × u16
+(number of intervals per class of interval / typical interval: < 0.25,
 < 0.5, < 0.75, < 0.875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25, < 2.75,
 ≥ 2.75; the first counted interval only sets the average). The direction
 and the requested pulses are those of the reported run, also within a
@@ -536,6 +537,13 @@ the valve spring the back-EMF detector gives such extra edges (measured:
 3–4 % of the pulses of a closing stroke, none while opening); counting
 them made the closing stroke longer than the opening one and shifted the
 position with every closing move.
+
+Missed pulses (firmware 2.1): the typical interval is the running average
+of the intervals up to 1.4 times itself. An interval of 1.6 to 2.6 times
+the typical one counts as two pulses (one was missed). One motor gave no
+edge for every fourth commutation while opening (intervals 0.8 / 1.6
+times the plain average) and counted 16 % fewer pulses while opening than
+while closing.
 
 An ESP that does not
 know the event ignores it.

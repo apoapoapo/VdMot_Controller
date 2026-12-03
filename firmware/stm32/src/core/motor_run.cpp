@@ -63,6 +63,7 @@ bool MotorRun::start(const RunParams &params)
     iv_short_ = 0;
     iv_long_ = 0;
     rejected_ = 0;
+    inserted_ = 0;
     for (uint16_t &h : iv_hist_) {
         h = 0;
     }
@@ -130,6 +131,7 @@ RunResult MotorRun::result() const
     r.iv_short = iv_short_;
     r.iv_long = iv_long_;
     r.rejected = rejected_;
+    r.inserted = inserted_;
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         r.iv_hist[i] = iv_hist_[i];
     }
@@ -177,8 +179,11 @@ void MotorRun::intervalStats(uint32_t iv)
         histogram(iv, avg);
         iv_min_ = iv < iv_min_ ? iv : iv_min_;
         iv_max_ = iv > iv_max_ ? iv : iv_max_;
-        /* average over ~8 intervals, follows the speed */
-        iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
+        /* typical interval: average over ~8 intervals, follows the speed;
+         * once it is known, intervals of a missed pulse do not count */
+        if (iv_cnt_ < kHoldoffAfter || iv * 10u <= avg * 14u) {
+            iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
+        }
     }
     iv_sum_ += iv;
     iv_cnt_++;
@@ -186,7 +191,7 @@ void MotorRun::intervalStats(uint32_t iv)
 
 void MotorRun::histogram(uint32_t iv, uint32_t avg)
 {
-    /* class in eighths of the average */
+    /* class in eighths of the typical interval */
     static const uint8_t kEdges[VDM_MOVE_HIST_BINS - 1] = {2, 4, 6, 7, 9, 10, 12, 14, 18, 22};
     uint32_t e8 = avg ? iv * 8u / avg : 0;
     uint8_t bin = 0;
@@ -221,6 +226,16 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
                 histogram(iv, avg);
             }
             return;
+        }
+        /* a missed pulse: about twice the typical interval. Some motors give
+         * no edge for one commutation in one direction (measured: every
+         * fourth pulse while opening). */
+        if (timed && driven && iv_cnt_ >= kHoldoffAfter && iv * 10u > avg * 16u &&
+            iv * 10u < avg * 26u) {
+            pulses_ = pulses_ + 1u;
+            if (inserted_ < 0xFFFFu) {
+                inserted_++;
+            }
         }
         if (driven && ++iv_seen_ > kIvSkip) {
             intervalStats(iv);
