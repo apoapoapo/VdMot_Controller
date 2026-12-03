@@ -64,6 +64,14 @@ bool MotorRun::start(const RunParams &params)
     iv_long_ = 0;
     rejected_ = 0;
     inserted_ = 0;
+    resync_ = 0;
+    win_edges_ = 0;
+    win_rej_ = 0;
+    prev_rej_ = 0;
+    win_long_ = 0;
+    win_ins_ = 0;
+    win_rej_sum_ = 0;
+    win_long_sum_ = 0;
     for (uint16_t &h : iv_hist_) {
         h = 0;
     }
@@ -128,6 +136,7 @@ RunResult MotorRun::result() const
     r.iv_min_us = iv_min_;
     r.iv_max_us = iv_max_;
     r.iv_mean_us = iv_cnt_ ? static_cast<uint32_t>(iv_sum_ / iv_cnt_) : 0;
+    r.resync = resync_;
     r.iv_short = iv_short_;
     r.iv_long = iv_long_;
     r.rejected = rejected_;
@@ -203,6 +212,48 @@ void MotorRun::histogram(uint32_t iv, uint32_t avg)
     }
 }
 
+void MotorRun::windowEdge()
+{
+    if (++win_edges_ < kResyncWindow) {
+        return;
+    }
+    uint32_t avg = iv_avg_x8_ / 8u;
+    if (win_rej_ * 2u >= kResyncWindow) {
+        /* typical interval about twice the real one (e.g. learned from a
+         * slow start): every real pulse is ignored and the next one is
+         * counted twice as far apart. The ignored edges were pulses, also
+         * those of the window before if the lock began within it. */
+        uint32_t mean = win_rej_sum_ / win_rej_;
+        if (mean * 8u >= avg * 3u) {
+            uint32_t back = static_cast<uint32_t>(win_rej_) + prev_rej_;
+            iv_avg_x8_ = mean * 8u;
+            pulses_ = pulses_ + back;
+            rejected_ = static_cast<uint16_t>(rejected_ - back);
+            win_rej_ = 0;
+            if (resync_ < 0xFFFFu) {
+                resync_++;
+            }
+        }
+    } else if (win_long_ * 2u > kResyncWindow) {
+        /* typical interval too short: the pulses added in the window were
+         * not missed */
+        iv_avg_x8_ = (win_long_sum_ / win_long_) * 8u;
+        uint32_t n = pulses_;
+        pulses_ = n > win_ins_ ? n - win_ins_ : 0u;
+        inserted_ = static_cast<uint16_t>(inserted_ - win_ins_);
+        if (resync_ < 0xFFFFu) {
+            resync_++;
+        }
+    }
+    win_edges_ = 0;
+    prev_rej_ = win_rej_;
+    win_rej_ = 0;
+    win_long_ = 0;
+    win_ins_ = 0;
+    win_rej_sum_ = 0;
+    win_long_sum_ = 0;
+}
+
 void MotorRun::pulse(uint32_t now_us, bool timed)
 {
     uint8_t p = phase_;
@@ -213,41 +264,71 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
     if (pulses_ > 0) {
         uint32_t iv = now_us - last_us_;
         uint32_t avg = iv_avg_x8_ / 8u;
+        bool checked = timed && iv_cnt_ >= kHoldoffAfter;
         /* holdoff: an edge less than half the usual interval after the last
          * counted pulse is not a new commutation. Under load (closing
          * against the valve spring) the back-EMF detector gives such extra
          * edges; counting them shifts the position. */
-        if (timed && iv_cnt_ >= kHoldoffAfter && iv * 2u < avg) {
+        if (checked && iv * 2u < avg) {
             if (rejected_ < 0xFFFFu) {
                 rejected_++;
             }
-            if (driven) {
-                iv_short_++;
-                histogram(iv, avg);
+            if (!driven) {
+                return;
             }
+            iv_short_++;
+            histogram(iv, avg);
+            win_rej_++;
+            win_rej_sum_ += iv;
+            uint16_t before = resync_;
+            windowEdge();
+            if (resync_ == before) {
+                return;
+            }
+            /* re-learned: the ignored edges, this one included, were
+             * pulses and are counted again; countPulse() adds this one */
+            pulses_ = pulses_ - 1u;
+            countPulse(now_us, driven, p, 0u);
             return;
         }
-        /* a missed pulse: about twice the typical interval. Some motors give
-         * no edge for one commutation in one direction (measured: every
-         * fourth pulse while opening). */
-        if (timed && driven && iv_cnt_ >= kHoldoffAfter && iv * 10u > avg * 16u &&
-            iv * 10u < avg * 26u) {
-            pulses_ = pulses_ + 1u;
-            if (inserted_ < 0xFFFFu) {
-                inserted_++;
+        uint32_t extra = 0;
+        if (checked && driven) {
+            /* a missed pulse: about twice the typical interval. Some motors
+             * give no edge for one commutation in one direction (measured:
+             * every fourth pulse while opening). */
+            if (iv * 10u > avg * 16u && iv * 10u < avg * 26u) {
+                extra = 1;
+                if (inserted_ < 0xFFFFu) {
+                    inserted_++;
+                }
+                win_ins_++;
+            }
+            if (iv * 10u > avg * 14u) {
+                win_long_++;
+                win_long_sum_ += iv;
             }
         }
         if (driven && ++iv_seen_ > kIvSkip) {
             intervalStats(iv);
         }
+        countPulse(now_us, driven, p, extra);
+        if (checked && driven) {
+            windowEdge();
+        }
+        return;
     }
+    countPulse(now_us, driven, p, 0u);
+}
+
+void MotorRun::countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t extra)
+{
     last_us_ = now_us;
-    uint32_t n = pulses_ + 1u;
+    uint32_t n = pulses_ + 1u + extra;
     pulses_ = n;
     if (!driven) {
         coast_pulses_++;
     }
-    if (p == kRunning) {
+    if (phase == kRunning) {
         last_pulse_ms_ = elapsed_ms_;
         turn_sum_ = sum_abs_;
         turn_cnt_ = sum_cnt_;

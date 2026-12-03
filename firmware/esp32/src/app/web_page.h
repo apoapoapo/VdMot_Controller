@@ -88,7 +88,7 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
 <div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div></div>
 <h2 style="margin-top:12px" title="reported by the STM32 after every motor run">Runs of the selected valve</h2>
-<p class="intro">Pulses: counted while driven + after switching off (requested). Intervals between the pulses min / mean / max; <i>short</i> (below half the average) are extra edges of the pulse detection and are ignored, <i>long</i> (above 1.6 times the typical interval) are missed pulses, up to 2.6 times one pulse is added – a few long ones at an endstop are normal (the motor slows down).</p>
+<p class="intro">Pulses: counted while driven + after switching off (requested). Intervals between the pulses min / mean / max; <i>short</i> (below half the average) are extra edges of the pulse detection and are ignored, <i>long</i> (above 1.6 times the typical interval) are missed pulses, up to 2.6 times one pulse is added – a few long ones at an endstop are normal (the motor slows down). <i>re-synced</i>: the typical interval was off by about a factor of two (e.g. from a slow start) and was learned again; the pulses ignored or added because of it are corrected.</p>
 <div id=vtmoves class=mut>No runs yet</div></section>
 </div>
 
@@ -491,7 +491,7 @@ async function loadMoves(ch){const r=await fetch('/api/moves?ch='+ch).catch(()=>
 const ms=v=>(v/100).toFixed(1);
 $('vtmoves').innerHTML=j.moves.slice(0,12).map(m=>`<div class=mv><b>${new Date(Date.now()-m.age_s*1000).toLocaleTimeString()} ${m.open?'▲ open':'▼ close'}</b> ${JOBS[m.job]||m.job} · <b>${pct(m.from)} → ${pct(m.to)} %</b>${m.job===0?` (target ${pct(m.target)})`:''}
 <br>pulses <b>${m.pulses}</b> + ${m.coast}${m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA
-<br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span>${m.rejected?` (${m.rejected} ignored)`:''} · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span>${m.inserted?` (${m.inserted} added)`:''} · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span>${histTxt(m.hist)}</div>`).join('')||'No runs yet'}
+<br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span>${m.rejected?` (${m.rejected} ignored)`:''} · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span>${m.inserted?` (${m.inserted} added)`:''}${m.resync?` · <span class="warn">re-synced ${m.resync}×</span>`:''} · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span>${histTxt(m.hist)}</div>`).join('')||'No runs yet'}
 function loop(){refresh().finally(()=>setTimeout(loop,vtCh>=0?800:2000))}
 loadCfg().then(loop);
 </script></body></html>)HTML";

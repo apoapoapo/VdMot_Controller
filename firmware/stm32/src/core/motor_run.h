@@ -68,6 +68,7 @@ struct RunResult {
     uint16_t iv_hist[VDM_MOVE_HIST_BINS]; /* see vdm_evt_move_t */
     uint16_t rejected;                    /* edges ignored by the holdoff, not in `pulses` */
     uint16_t inserted; /* missed pulses added (interval about twice the typical one) */
+    uint16_t resync;   /* typical interval re-learned (it was off by a factor of ~2) */
 };
 
 class MotorRun
@@ -88,6 +89,10 @@ class MotorRun
     static constexpr uint8_t kIvSkip = 2;
     /* the pulse holdoff starts once the average interval is known */
     static constexpr uint8_t kHoldoffAfter = 8;
+    /* plausibility window: if at least half of kResyncWindow edges are
+     * ignored, or more than half of the intervals are long, the typical
+     * interval is wrong and is learned again from those intervals */
+    static constexpr uint8_t kResyncWindow = 16;
 
     explicit MotorRun(MotorPort &port) : port_(port) {}
 
@@ -131,6 +136,8 @@ class MotorRun
     void pulse(uint32_t now_us, bool timed);
     void intervalStats(uint32_t iv);
     void histogram(uint32_t iv, uint32_t avg);
+    void windowEdge();
+    void countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t extra);
     void setThreshold(uint16_t ref_ma10);
 
     MotorPort &port_;
@@ -173,6 +180,15 @@ class MotorRun
     uint16_t iv_hist_[VDM_MOVE_HIST_BINS] = {};
     uint16_t rejected_ = 0;
     uint16_t inserted_ = 0;
+    uint16_t resync_ = 0;
+    /* plausibility window of the typical interval */
+    uint8_t win_edges_ = 0;
+    uint8_t win_rej_ = 0;  /* ignored edges */
+    uint8_t prev_rej_ = 0; /* ignored edges of the window before */
+    uint8_t win_long_ = 0; /* intervals above 1.4 times the typical one */
+    uint8_t win_ins_ = 0;  /* pulses added */
+    uint32_t win_rej_sum_ = 0;
+    uint32_t win_long_sum_ = 0;
 };
 
 } // namespace vdm

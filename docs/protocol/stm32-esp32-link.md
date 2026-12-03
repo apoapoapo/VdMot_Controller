@@ -508,7 +508,7 @@ Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 | `0x85` | `EVT_LINK_TIMEOUT` | `failsafe_pos` u16 | `link_timeout_s` expired; sent as soon as the ESP responds again |
 | `0x86` | `EVT_LOG` | `level` u8 (`0` error, `1` warn, `2` info, `3` debug), `text` (UTF-8, ≤ 200 bytes, not null-terminated) | diagnostic messages; the ESP forwards them to syslog or the web UI |
 
-| `0x87` | `EVT_MOVE` | see below (64 bytes) | end of every motor run (move, reference, calibration and detection runs) |
+| `0x87` | `EVT_MOVE` | see below (66 bytes) | end of every motor run (move, reference, calibration and detection runs) |
 
 `EVT_MOVE` (diagnostics of the position tracking, firmware 2.1): `channel`
 u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),
@@ -523,7 +523,8 @@ u16, `iv_max_10us` u16 (pulse intervals while driven, without the first
 two), `iv_short` u16 and `iv_long` u16 (intervals below 1/2 and above 1.6
 times the running average: extra and missed pulses), `rejected` u16
 (edges ignored by the pulse holdoff, see below), `inserted` u16 (missed
-pulses added, see below), `iv_hist` 11 × u16
+pulses added, see below), `resync` u16 (number of times the typical
+interval was learned again, see below), `iv_hist` 11 × u16
 (number of intervals per class of interval / typical interval: < 0.25,
 < 0.5, < 0.75, < 0.875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25, < 2.75,
 ≥ 2.75; the first counted interval only sets the average). The direction
@@ -544,6 +545,18 @@ the typical one counts as two pulses (one was missed). One motor gave no
 edge for every fourth commutation while opening (intervals 0.8 / 1.6
 times the plain average) and counted 16 % fewer pulses while opening than
 while closing.
+
+Re-sync of the typical interval (firmware 2.1): the edges after the first
+8 intervals are checked in windows of 16. If at least half of them were
+ignored by the holdoff, the typical interval is about twice the real one
+(learned from a slow start or from missing edges at the start): every real
+pulse is then ignored and the next one looks normal again, so the run
+counted only half the pulses (measured: one closing stroke with 2196
+instead of about 4400 pulses). The mean of the ignored intervals becomes
+the typical interval and the ignored edges of the window are counted. If
+more than half of the intervals of a window are above 1.4 times the
+typical interval, it is too short: the mean of those intervals becomes the
+typical interval and the pulses added in the window are removed again.
 
 An ESP that does not
 know the event ignores it.

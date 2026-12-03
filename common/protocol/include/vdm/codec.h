@@ -31,7 +31,7 @@ extern "C" {
 #define VDM_DIAG_LEN 36u
 #define VDM_EVT_CALIBRATION_LEN 11u
 #define VDM_EVT_SCAN_DONE_LEN 4u
-#define VDM_EVT_MOVE_LEN (42u + 2u * VDM_MOVE_HIST_BINS)
+#define VDM_EVT_MOVE_LEN (44u + 2u * VDM_MOVE_HIST_BINS)
 
 /* ---------------------------------------------------------------------- */
 /* Responses: [status] [detail]? [body]?                                   */

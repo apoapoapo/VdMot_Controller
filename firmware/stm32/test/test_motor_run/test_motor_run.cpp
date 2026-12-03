@@ -158,6 +158,52 @@ static void test_missed_pulse_pattern(void)
     TEST_ASSERT_UINT32_WITHIN(4, 396, r.pulses);
     TEST_ASSERT_UINT16_WITHIN(4, 96, r.inserted);
     TEST_ASSERT_EQUAL_UINT16(0, r.rejected);
+    TEST_ASSERT_EQUAL_UINT16(0, r.resync);
+}
+
+static void test_resync_after_slow_start(void)
+{
+    /* the first intervals are twice as long (slow start): the typical
+     * interval is learned too long, then every real pulse looked like an
+     * extra edge and only half the pulses were counted */
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (int k = 0; k < 12; k++) {
+        run->onPulse(us += 8000);
+    }
+    for (int k = 0; k < 400; k++) {
+        run->onPulse(us += 3700);
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT16(1, r.resync);
+    TEST_ASSERT_EQUAL_UINT16(0, r.rejected);
+    TEST_ASSERT_EQUAL_UINT32(413, r.pulses);
+}
+
+static void test_resync_after_fast_start(void)
+{
+    /* typical interval learned too short (half): every interval looked
+     * like a missed pulse */
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (int k = 0; k < 12; k++) {
+        run->onPulse(us += 1850);
+    }
+    for (int k = 0; k < 400; k++) {
+        run->onPulse(us += 3700);
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT16(1, r.resync);
+    TEST_ASSERT_EQUAL_UINT16(0, r.inserted);
+    TEST_ASSERT_EQUAL_UINT32(413, r.pulses);
 }
 
 static void test_holdoff_waits_for_the_average(void)
@@ -344,6 +390,8 @@ int main(void)
     RUN_TEST(test_target_reached_counts_coast_pulses);
     RUN_TEST(test_pulse_interval_statistics_and_holdoff);
     RUN_TEST(test_holdoff_waits_for_the_average);
+    RUN_TEST(test_resync_after_slow_start);
+    RUN_TEST(test_resync_after_fast_start);
     RUN_TEST(test_missed_pulse_pattern);
     RUN_TEST(test_endstop_relative_threshold);
     RUN_TEST(test_endstop_negative_current);
