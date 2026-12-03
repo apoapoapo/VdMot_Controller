@@ -44,6 +44,13 @@ button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var
 label{display:flex;justify-content:space-between;align-items:center;gap:8px}progress{width:200px}
 @media(max-width:700px){main{padding:8px}section{padding:8px}header{padding:8px}td,th{padding:3px 4px}.grid{grid-template-columns:1fr}}
 .chg input{border-color:var(--warn)}small.def{color:var(--warn);font-size:12px}
+/* valve test: large buttons that work with a finger and a long press */
+.vtpos{font-size:28px;font-variant-numeric:tabular-nums;margin:6px 0}.vtpos small{display:block;font-size:13px}
+.vtgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0;max-width:520px}
+.vth{min-height:96px;font-size:20px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;
+touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.vth small{font-size:12px;font-weight:400;color:var(--mut)}.vth.act{background:var(--acc);color:#fff;border-color:var(--acc)}.vth.act small{color:#fff}
+.vtsteps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;max-width:520px}.vtsteps button{min-height:48px;touch-action:manipulation;padding:3px 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;max-width:90vw;z-index:9}
 </style></head><body>
 <div id="toast"></div>
@@ -71,6 +78,14 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 <th title="cal = calibrated, end = at an endstop, pos? = position not known yet, failsafe = failsafe target">Flags</th>
 <th class="num" title="pulses for a full opening / closing stroke (learned by the calibration)">Strokes open/close</th><th class="num">Moves</th><th></th></tr></thead>
 <tbody id="valves"></tbody></table></section>
+<section><h2>Valve test</h2>
+<p class="intro">Moves one valve by hand, e.g. to find with the flow meter of the manifold where the flow starts and where it stops changing. During the test the valve is not controlled and not limited; the test ends with “End test” or 30 min after the last action, then the valve goes back to its normal position. Positions are % of the calibrated stroke; the STM32 skips moves below 0.5 %.</p>
+<div class="row"><select id=vtch></select><button onclick="vtStart()">Start test</button><button onclick="vtEnd()" id=vtendb disabled>End test</button></div>
+<div id=vtbox style="display:none"><div class=vtpos><span id=vtact>–</span><small id=vtinfo class=mut></small></div>
+<div class=vtgrid><button class=vth id=vtclose>▼ Close<small>hold to move</small></button><button class=vth id=vtopen>▲ Open<small>hold to move</small></button></div>
+<div class=vtsteps><button onclick="vtStep(-50)">−5</button><button onclick="vtStep(-10)">−1</button><button onclick="vtStep(-5)">−0.5</button>
+<button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
+<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div></div></section>
 </div>
 
 <div class="tab" id="tab-rooms">
@@ -406,9 +421,10 @@ c[3].className=v.mode===8?'bad':(v.mode===2||v.mode===0?'mut':'');
 c[3].textContent=(MODES[v.mode]||v.mode)+(v.fault?' – '+FAULTS[v.fault]:'');c[4].textContent=pct(v.actual);c[5].textContent=pct(v.target);
 c[6].textContent=cv.effective===undefined?'–':(cv.requested!==cv.effective?pct(cv.requested)+' → ':'')+pct(cv.effective);
 const i=$('t'+v.ch);if(!editing.has('t'+v.ch)&&document.activeElement!==i)i.value=(cv.effective??v.target)/10;
-i.disabled=$('b'+v.ch).disabled=cv.controlled;i.title=cv.controlled?'set by the zone controller':'';
+i.disabled=$('b'+v.ch).disabled=cv.controlled||!!cv.test;i.title=cv.test?'valve test':cv.controlled?'set by the zone controller':'';
+if(cv.test)c[3].textContent+=' (test)';
 c[8].textContent=(v.current/10).toFixed(1);c[9].textContent=flags(v.flags);c[10].textContent=(v.open_counts??'')+'/'+(v.close_counts??'');c[11].textContent=v.moves??''});
-$('ndis').textContent=nDis?`(${nDis})`:'';
+$('ndis').textContent=nDis?`(${nDis})`:'';renderVt(s);
 const srcByRom={};if(CFG)CFG.sources.forEach(x=>{if(x.type==='onewire')srcByRom[x.rom]=x.name});
 $('sensors').innerHTML=s.sensors.map(x=>{const t=x.kind===2||x.kind===3;return `<tr><td>${x.rom}</td><td>${KINDS[x.kind]||x.kind}</td>
 <td class=num>${x.age===65535?'':(x.value/1000).toFixed(t?3:2)}</td><td class="${x.status?'warn':''}">${SSTAT[x.status]||x.status}</td><td class=num>${x.age===65535?'':x.age}</td>
@@ -434,7 +450,31 @@ async function loadLog(){let l;try{const r=await fetch('/api/log');if(!r.ok)retu
 /* log times: ESP32 milliseconds since start → clock time of the browser */
 const t0=Date.now()-lastUptime*1000;
 $('log').innerHTML=l.sort((a,b)=>b.ms-a.ms).map(e=>`<tr><td class=mut>${new Date(t0+e.ms).toLocaleTimeString()}</td><td>${e.src==='esp'?'ESP32':'STM32'}</td><td class="${['bad','warn','',''][e.level]}">${['error','warn','info','debug'][e.level]}</td><td>${esc(e.text)}</td></tr>`).join('')}
-loadCfg().then(refresh);setInterval(refresh,2000);
+/* ---------------- valve test ---------------- */
+let vtCh=-1,vtDown=0,vtQ=Promise.resolve(),vtOpts='';
+/* one request after the other, so a release never overtakes its press */
+function vt(action,extra){const body=new URLSearchParams(Object.assign({action},extra||{}));
+vtQ=vtQ.then(()=>req('valvetest',{body})).then(j=>{if(!j.ok)toast(j.error||'failed');refresh()});return vtQ}
+function vtStart(){vt('start',{ch:$('vtch').value})}
+function vtEnd(){vtUp();vt('end')}
+function vtStep(d){vt('step',{delta:d})}
+function vtGoto(){if($('vtgo').value!=='')vt('goto',{pos:$('vtgo').value})}
+function vtUp(){if(!vtDown)return;vtDown=0;$('vtopen').classList.remove('act');$('vtclose').classList.remove('act');vt('release')}
+function vtHold(id,dir){const b=$(id);
+b.addEventListener('pointerdown',e=>{e.preventDefault();if(vtDown||vtCh<0)return;vtDown=dir;b.classList.add('act');try{b.setPointerCapture(e.pointerId)}catch(x){}vt(dir>0?'open':'close')});
+['pointerup','pointercancel','lostpointercapture'].forEach(t=>b.addEventListener(t,vtUp));
+b.addEventListener('contextmenu',e=>e.preventDefault())}
+vtHold('vtopen',1);vtHold('vtclose',-1);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)vtUp()});window.addEventListener('blur',vtUp);
+function renderVt(s){vtCh=s.ctl.valves.findIndex(v=>v.test);
+const o=s.valves.filter(v=>v.mode!==0).map(v=>`<option value=${v.ch}>Valve ${v.ch+1}${s.ctl.valves[v.ch].name?' – '+esc(s.ctl.valves[v.ch].name):''}</option>`).join('');
+if(o!==vtOpts){const k=$('vtch').value;$('vtch').innerHTML=o;vtOpts=o;if(k!=='')$('vtch').value=k}
+if(vtCh>=0)$('vtch').value=vtCh;$('vtch').disabled=vtCh>=0;$('vtendb').disabled=vtCh<0;$('vtbox').style.display=vtCh>=0?'':'none';
+if(vtCh<0)return;const v=s.valves[vtCh];
+$('vtact').textContent=pct(v.actual)+' %';
+$('vtinfo').textContent=`target ${pct(v.target)} % · ${MODES[v.mode]||v.mode}${v.fault?' – '+FAULTS[v.fault]:''}`+(v.current?` · ${(v.current/10).toFixed(0)} mA`:'')+(flags(v.flags)?' · '+flags(v.flags):'')}
+function loop(){refresh().finally(()=>setTimeout(loop,vtCh>=0?800:2000))}
+loadCfg().then(loop);
 </script></body></html>)HTML";
 
 } // namespace app

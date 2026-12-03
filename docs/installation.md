@@ -97,6 +97,11 @@ every 5 minutes (it assumes a hang), which does no harm.
 - Moves: set a few targets (e.g. 20 %, 70 %, 45 %, 0 %, 100 %). Does the
   valve move, and does the reported position match? Moves to 0 % and 100 %
   run into the endstop.
+- Valve test (Overview → *Valve test*): hold *Open* / *Close* to move one
+  valve by hand, or use the step buttons; with a flow meter on the
+  manifold this shows where the flow starts and where it stops changing.
+  Approach the same position from above and from below to see the
+  play of the valve.
 - Currents (mA column) while moving and the endstop detection: does it stop
   at the endstop promptly? Faults like *timeout* or *no pulses* point to
   wrong thresholds – the motor parameters can be changed on the page.

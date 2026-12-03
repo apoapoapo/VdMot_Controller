@@ -253,6 +253,9 @@ void putControl(JsonObject o)
         vo["zone"] = c.valves[ch].zone;
         vo["controlled"] = v.controlled;
         vo["eligible"] = v.eligible;
+        if (v.test) {
+            vo["test"] = true;
+        }
         if (v.has_target) {
             vo["requested"] = v.requested;
             vo["effective"] = v.effective;
@@ -512,6 +515,49 @@ void handleTarget()
         reply(false, "invalid channel or position");
         break;
     }
+}
+
+/* valve test: action=start&ch= | end | open | close | release |
+ * step&delta=<0.1 %> | goto&pos=<%> */
+void handleValveTest()
+{
+    if (!authorized()) {
+        return;
+    }
+    String a = server.arg("action");
+    bool ok = false;
+    const char *err = "no valve test active";
+    if (a == "start") {
+        long ch = server.arg("ch").toInt();
+        ok = server.hasArg("ch") && ch >= 0 && ch < VDM_MAX_CHANNELS &&
+             valveTestStart(static_cast<uint8_t>(ch)) == vdm::ControlEngine::Result::Ok;
+        err = "ch 0..11 required";
+    } else if (a == "end") {
+        valveTestEnd();
+        ok = true;
+    } else if (a == "open" || a == "close") {
+        ok = valveTestMove(a == "open" ? 1 : -1);
+    } else if (a == "release") {
+        ok = valveTestRelease();
+    } else if (a == "step") {
+        long d = server.arg("delta").toInt();
+        if (d < -1000 || d > 1000) {
+            err = "delta -1000..1000 (0.1 %) required";
+        } else {
+            ok = valveTestStep(static_cast<int>(d));
+            err = "no valve test active or position unknown";
+        }
+    } else if (a == "goto") {
+        float pos = server.arg("pos").toFloat();
+        if (!server.hasArg("pos") || pos < 0.0f || pos > 100.0f) {
+            err = "pos 0..100 required";
+        } else {
+            ok = valveTestGoto(static_cast<uint16_t>(pos * 10.0f + 0.5f));
+        }
+    } else {
+        err = "unknown action";
+    }
+    reply(ok, err);
 }
 
 /* --- configuration ------------------------------------------------------ */
@@ -1004,6 +1050,7 @@ void webBegin()
     server.on("/api/onewire/calibration", HTTP_GET, handleCalibrationGet);
     server.on("/api/onewire/calibration", HTTP_POST, handleCalibrationPost);
     server.on("/api/target", HTTP_POST, handleTarget);
+    server.on("/api/valvetest", HTTP_POST, handleValveTest);
     server.on("/api/calibrate", HTTP_POST, [] { handleMaskCommand(CommandType::Calibrate); });
     server.on("/api/detect", HTTP_POST, [] { handleMaskCommand(CommandType::Detect); });
     server.on("/api/stop", HTTP_POST, [] { handleMaskCommand(CommandType::Stop); });

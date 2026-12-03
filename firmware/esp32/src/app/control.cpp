@@ -19,6 +19,7 @@ namespace
 
 constexpr uint32_t kTickMs = 1000;
 constexpr uint32_t kFailsafeSyncMs = 30000;
+constexpr uint32_t kValveTestTimeoutMs = 30UL * 60UL * 1000UL;
 constexpr uint32_t kRtcMagic = 0x56444d33; /* "VDM3" (layout 3) */
 /* 1-Wire interval during a sensor calibration: the STM32's minimum */
 constexpr uint16_t kCalibrationIntervalS = 5;
@@ -46,6 +47,7 @@ vdm::ZoneAction g_last_action[vdm::kMaxZones] = {};
 vdm::SourceState g_last_source[vdm::kMaxSources] = {};
 bool g_heap_low = false;
 bool g_last_insufficient = false;
+uint32_t g_test_ms = 0; /* last valve test action */
 
 uint16_t rtcCrc()
 {
@@ -258,6 +260,105 @@ void sensorCalibrationStop()
     g_kick = true;
 }
 
+/* the next target for the channel is sent even if it equals the last one */
+static void forgetSent(int ch)
+{
+    if (ch >= 0) {
+        g_sent_valid &= static_cast<uint16_t>(~(1u << ch));
+    }
+}
+
+vdm::ControlEngine::Result valveTestStart(uint8_t ch)
+{
+    int old = g_engine.testChannel();
+    if (old == ch) {
+        g_test_ms = millis();
+        return vdm::ControlEngine::Result::Ok;
+    }
+    if (old >= 0) {
+        valveTestEnd();
+    }
+    vdm::ControlEngine::Result r = g_engine.testStart(ch);
+    if (r == vdm::ControlEngine::Result::Ok) {
+        g_test_ms = millis();
+        forgetSent(ch);
+        g_kick = true;
+        espLog(VDM_LOG_INFO, "valve test started: valve %u", ch + 1u);
+    }
+    return r;
+}
+
+void valveTestEnd()
+{
+    int ch = g_engine.testChannel();
+    if (ch < 0) {
+        return;
+    }
+    valveTestRelease();
+    g_engine.testEnd();
+    forgetSent(ch);
+    g_kick = true;
+    espLog(VDM_LOG_INFO, "valve test ended: valve %u", ch + 1u);
+}
+
+bool valveTestMove(int dir)
+{
+    if (g_engine.testChannel() < 0) {
+        return false;
+    }
+    g_test_ms = millis();
+    g_engine.setTestTarget(dir > 0 ? 1000 : 0);
+    g_kick = true;
+    return true;
+}
+
+bool valveTestRelease()
+{
+    int ch = g_engine.testChannel();
+    if (ch < 0) {
+        return false;
+    }
+    g_test_ms = millis();
+    g_engine.clearTestTarget();
+    forgetSent(ch);
+    g_kick = true;
+    Command cmd{};
+    cmd.type = CommandType::Stop;
+    cmd.value = static_cast<uint16_t>(1u << ch);
+    return sendCommand(cmd);
+}
+
+bool valveTestStep(int delta_permille)
+{
+    int ch = g_engine.testChannel();
+    if (ch < 0) {
+        return false;
+    }
+    /* from the test target, else from where the STM32 stopped the valve */
+    int32_t base;
+    const vdm::ValveStatus &v = g_engine.valve(ch);
+    if (v.has_target) {
+        base = v.effective;
+    } else if (g_model.valves_valid && g_model.valves[ch].actual <= 1000) {
+        base = g_model.valves[ch].actual;
+    } else {
+        return false;
+    }
+    int32_t t = base + delta_permille;
+    return valveTestGoto(static_cast<uint16_t>(t < 0 ? 0 : (t > 1000 ? 1000 : t)));
+}
+
+bool valveTestGoto(uint16_t permille)
+{
+    if (g_engine.testChannel() < 0) {
+        return false;
+    }
+    g_test_ms = millis();
+    g_engine.setTestTarget(permille);
+    g_kick = true;
+    return true;
+}
+
 void controlKick()
 {
     g_kick = true;
@@ -271,6 +372,10 @@ void controlLoop()
     }
     g_kick = false;
     g_last_tick = now;
+    if (g_engine.testChannel() >= 0 && now - g_test_ms > kValveTestTimeoutMs) {
+        espLog(VDM_LOG_INFO, "valve test: no action for 30 min");
+        valveTestEnd();
+    }
     evaluate(now);
     sendTargets();
     syncSystemConfig(now);

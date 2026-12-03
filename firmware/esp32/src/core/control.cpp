@@ -327,6 +327,33 @@ ControlEngine::Result ControlEngine::setManualTarget(uint8_t ch, uint16_t permil
     return Result::Ok;
 }
 
+ControlEngine::Result ControlEngine::testStart(uint8_t ch)
+{
+    if (ch >= VDM_MAX_CHANNELS) {
+        return Result::BadChannel;
+    }
+    test_ch_ = ch;
+    test_has_target_ = false;
+    return Result::Ok;
+}
+
+void ControlEngine::testEnd()
+{
+    test_ch_ = -1;
+    test_has_target_ = false;
+}
+
+void ControlEngine::setTestTarget(uint16_t permille)
+{
+    test_target_ = permille > 1000 ? 1000 : permille;
+    test_has_target_ = true;
+}
+
+void ControlEngine::clearTestTarget()
+{
+    test_has_target_ = false;
+}
+
 void ControlEngine::setMqttBase(const char *base)
 {
     strncpy(mqtt_base_, base, sizeof(mqtt_base_) - 1);
@@ -668,6 +695,14 @@ void ControlEngine::evalValves()
         }
         if (model_valid_ && stm_mode_[ch] == VDM_MODE_DISABLED) {
             has = false; /* the STM32 rejects targets for disabled channels */
+        }
+        s.test = ch == test_ch_;
+        if (s.test) {
+            /* by hand: no limits, not raised by the flow guard */
+            s.has_target = test_has_target_;
+            s.requested = s.effective = test_has_target_ ? test_target_ : 0;
+            s.eligible = false;
+            continue;
         }
         req = req < 0 ? 0 : (req > 1000 ? 1000 : req);
         int32_t lo = v.min_pct * 10, hi = v.max_pct * 10;

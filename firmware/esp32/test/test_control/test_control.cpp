@@ -401,6 +401,51 @@ void test_factor_and_limits()
     TEST_ASSERT_TRUE(eng->valve(2).requested > 300);
 }
 
+void test_valve_test_bypasses_control_limits_and_flow_guard()
+{
+    start(R"({
+      "flow": {"min_total_pct": 100},
+      "sources": [{"id": "s1", "name": "Room", "type": "mqtt", "topic": "room/t"}],
+      "zones": [{"id": "z1", "name": "Bath", "setpoint": 21, "control_sources": ["s1"]}],
+      "valves": [{"zone": "z1", "max_pct": 30}, {"zone": "z1", "max_pct": 30}],
+      "next_source_id": 2, "next_zone_id": 2})");
+    stmReady(300);
+    for (uint8_t ch = 2; ch < VDM_MAX_CHANNELS; ch++) {
+        model.valves[ch].mode = VDM_MODE_DISABLED;
+    }
+    mqttTemp(21.0f);
+    run(1000);
+    TEST_ASSERT_TRUE(eng->valve(0).has_target);
+
+    /* without a test target nothing is sent for the valve */
+    TEST_ASSERT_EQUAL(vdm::ControlEngine::Result::Ok, eng->testStart(0));
+    run(1000);
+    TEST_ASSERT_TRUE(eng->valve(0).test);
+    TEST_ASSERT_FALSE(eng->valve(0).has_target);
+    TEST_ASSERT_FALSE(eng->valve(0).eligible);
+
+    /* by hand: above max_pct, not raised by the flow guard */
+    eng->setTestTarget(905);
+    run(1000);
+    TEST_ASSERT_TRUE(eng->valve(0).has_target);
+    TEST_ASSERT_EQUAL(905, eng->valve(0).effective);
+    eng->setTestTarget(0);
+    run(1000);
+    TEST_ASSERT_EQUAL(0, eng->valve(0).effective);
+    TEST_ASSERT_TRUE(eng->flow().insufficient); /* valve 2 alone: max 30 % */
+    eng->clearTestTarget();
+    run(1000);
+    TEST_ASSERT_FALSE(eng->valve(0).has_target);
+
+    /* back to control */
+    eng->testEnd();
+    run(1000);
+    TEST_ASSERT_FALSE(eng->valve(0).test);
+    TEST_ASSERT_TRUE(eng->valve(0).has_target);
+    TEST_ASSERT_TRUE(eng->valve(0).eligible);
+    TEST_ASSERT_TRUE(eng->valve(0).effective <= 300);
+}
+
 void test_manual_targets()
 {
     start(kOneRoom);
@@ -696,6 +741,7 @@ int main()
     RUN_TEST(test_reconfigure_keeps_state);
     RUN_TEST(test_heating_off_goes_to_min_position);
     RUN_TEST(test_factor_and_limits);
+    RUN_TEST(test_valve_test_bypasses_control_limits_and_flow_guard);
     RUN_TEST(test_manual_targets);
     RUN_TEST(test_snapshot_restore);
     RUN_TEST(test_flow_guard_priority_first);

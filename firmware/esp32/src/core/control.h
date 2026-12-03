@@ -62,6 +62,7 @@ struct ValveStatus {
     uint16_t effective = 0;  /* after limits and flow guard, 0.1 % */
     bool controlled = false; /* member of a zone in mode control */
     bool eligible = false;   /* counts for the flow guard */
+    bool test = false;       /* valve test: moved by hand, not by the zone */
 };
 
 struct FlowStatus {
@@ -160,6 +161,18 @@ class ControlEngine
     /* external valve position (web, MQTT, KNX), only outside of control */
     Result setManualTarget(uint8_t ch, uint16_t permille);
 
+    /* Valve test: one valve is moved by hand (web), outside of control,
+     * limits and the flow guard. Without a test target the ESP32 sends
+     * nothing for it, so it stays where the STM32 stopped it. */
+    Result testStart(uint8_t ch);
+    void testEnd();
+    int testChannel() const
+    {
+        return test_ch_;
+    }
+    void setTestTarget(uint16_t permille);
+    void clearTestTarget();
+
     void tick(uint32_t now_ms);
 
     const SourceStatus &source(uint8_t i) const
@@ -239,6 +252,10 @@ class ControlEngine
     bool manual_set_[VDM_MAX_CHANNELS] = {};
     uint16_t manual_[VDM_MAX_CHANNELS] = {};
     bool was_controlled_[VDM_MAX_CHANNELS] = {};
+
+    int test_ch_ = -1;
+    bool test_has_target_ = false;
+    uint16_t test_target_ = 0;
 
     FlowStatus flow_;
 };

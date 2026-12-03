@@ -175,6 +175,16 @@ In `manual` mode every valve takes its own target position from outside.
 | `factor` | 100 % | scaling of the zone output |
 | `flow_priority` | no | preferred valve for the minimum total opening (5) |
 
+**Valve test.** The overview page has a valve test for one valve at a
+time, e.g. to find with the manifold's flow meter the range of the stroke
+in which the flow actually changes. While the test runs, the valve is
+taken out of its zone, its limits and the flow guard. "Open" / "Close"
+move it while the button is held (the target 100 % / 0 % is sent, releasing
+sends `Stop`, after which the STM32 keeps the position it reached); step
+buttons move it by ±0.5, 1 or 5 % from the current target. The STM32
+skips moves below 0.5 %. The test ends by hand or 30 min after the last
+action; the valve then returns to its zone or manual target.
+
 ### 4.4 Controller
 
 A PI controller per zone in `control` mode.
