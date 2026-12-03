@@ -44,13 +44,21 @@ uint32_t edgeBytes(const vdm_capture_info_t &i)
     return static_cast<uint32_t>(i.edges) * 3u;
 }
 
+/* LittleFS.remove() logs an error for a missing file. */
+void removeIfExists(const char *path)
+{
+    if (LittleFS.exists(path)) {
+        LittleFS.remove(path);
+    }
+}
+
 } // namespace
 
 void captureStoreInit()
 {
     g_lock = xSemaphoreCreateMutex();
-    LittleFS.remove(kTmpPath);
-    LittleFS.remove(kPath); /* the info is not kept; the link task fetches again */
+    removeIfExists(kTmpPath);
+    removeIfExists(kPath); /* the info is not kept; the link task fetches again */
 }
 
 CaptureStore &captureStore()
@@ -66,7 +74,7 @@ bool CaptureStore::captureBegin(const vdm_capture_info_t &info)
     }
     g_complete = false;
     g_info = info;
-    LittleFS.remove(kTmpPath);
+    removeIfExists(kTmpPath);
     g_out = LittleFS.open(kTmpPath, "w");
     g_written = 0;
     g_ok = static_cast<bool>(g_out);
@@ -115,7 +123,7 @@ void CaptureStore::captureEnd(const vdm_capture_info_t &info)
     uint32_t want = edgeBytes(info) + static_cast<uint32_t>(info.samples) * 2u;
     g_complete = false;
     if (g_ok && g_written == want) {
-        LittleFS.remove(kPath);
+        removeIfExists(kPath);
         g_complete = LittleFS.rename(kTmpPath, kPath);
     }
 }
