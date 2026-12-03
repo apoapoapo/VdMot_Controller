@@ -1,0 +1,15 @@
+services:
+  claude:
+    build: .
+    cap_add:
+      - NET_ADMIN # only for the firewall rules in entrypoint.sh, dropped afterwards
+    env_file: .env
+    volumes:
+      - claude-home:/home/node # login and settings of Claude Code
+      - ./work:/work           # working directory (CSV files, notes)
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+volumes:
+  claude-home:
