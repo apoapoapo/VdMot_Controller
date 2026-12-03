@@ -50,6 +50,7 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 .vth{min-height:96px;font-size:20px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;
 touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 .vth small{font-size:12px;font-weight:400;color:var(--mut)}.vth.act{background:var(--acc);color:#fff;border-color:var(--acc)}.vth.act small{color:#fff}
+.mv{border-top:1px solid var(--line);padding:5px 0;font-size:13px;font-variant-numeric:tabular-nums}.mv b{font-weight:600}
 .vtsteps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;max-width:520px}.vtsteps button{min-height:48px;touch-action:manipulation;padding:3px 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;max-width:90vw;z-index:9}
 </style></head><body>
@@ -85,7 +86,10 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <div class=vtgrid><button class=vth id=vtclose>▼ Close<small>hold to move</small></button><button class=vth id=vtopen>▲ Open<small>hold to move</small></button></div>
 <div class=vtsteps><button onclick="vtStep(-50)">−5</button><button onclick="vtStep(-10)">−1</button><button onclick="vtStep(-5)">−0.5</button>
 <button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
-<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div></div></section>
+<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div>
+<h2 style="margin-top:12px" title="reported by the STM32 after every motor run">Runs of this valve</h2>
+<p class="intro">Pulses: counted while driven + after switching off (requested). Intervals between the pulses min / mean / max; <i>short</i> (below half the average) hints at extra pulses, <i>long</i> (above 1.6 times) at missed ones – a few long ones at an endstop are normal (the motor slows down).</p>
+<div id=vtmoves class=mut>No runs yet</div></div></section>
 </div>
 
 <div class="tab" id="tab-rooms">
@@ -471,8 +475,17 @@ const o=s.valves.filter(v=>v.mode!==0).map(v=>`<option value=${v.ch}>Valve ${v.c
 if(o!==vtOpts){const k=$('vtch').value;$('vtch').innerHTML=o;vtOpts=o;if(k!=='')$('vtch').value=k}
 if(vtCh>=0)$('vtch').value=vtCh;$('vtch').disabled=vtCh>=0;$('vtendb').disabled=vtCh<0;$('vtbox').style.display=vtCh>=0?'':'none';
 if(vtCh<0)return;const v=s.valves[vtCh];
+if(s.move_seq!==vtSeq||vtMovesCh!==vtCh){vtSeq=s.move_seq;vtMovesCh=vtCh;loadMoves()}
 $('vtact').textContent=pct(v.actual)+' %';
-$('vtinfo').textContent=`target ${pct(v.target)} % · ${MODES[v.mode]||v.mode}${v.fault?' – '+FAULTS[v.fault]:''}`+(v.current?` · ${(v.current/10).toFixed(0)} mA`:'')+(flags(v.flags)?' · '+flags(v.flags):'')}
+$('vtinfo').textContent=`target ${pct(v.target)} % · ${MODES[v.mode]||v.mode}${v.fault?' – '+FAULTS[v.fault]:''}`+(v.current?` · ${(v.current/10).toFixed(0)} mA`:'')+(flags(v.flags)?' · '+flags(v.flags):'')
++(v.mode===2?' – no motor current: is the valve plugged in? “Detect” checks again.':v.actual===65535?' – position not known yet (reference run or calibration pending)':'')}
+const JOBS=['move','reference','calibration','detection'],ENDS=['target','endstop','open circuit','overcurrent','timeout','no pulses','stopped'];
+let vtSeq=-1,vtMovesCh=-1;
+async function loadMoves(){const ch=vtCh;const r=await fetch('/api/moves?ch='+ch).catch(()=>null);if(!r||!r.ok||ch!==vtCh)return;const j=await r.json();
+const ms=v=>(v/100).toFixed(1);
+$('vtmoves').innerHTML=j.moves.slice(0,12).map(m=>`<div class=mv><b>${new Date(Date.now()-m.age_s*1000).toLocaleTimeString()} ${m.open?'▲ open':'▼ close'}</b> ${JOBS[m.job]||m.job} · <b>${pct(m.from)} → ${pct(m.to)} %</b>${m.job===0?` (target ${pct(m.target)})`:''}
+<br>pulses <b>${m.pulses}</b> + ${m.coast}${m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA
+<br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span> · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span> · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span></div>`).join('')||'No runs yet'}
 function loop(){refresh().finally(()=>setTimeout(loop,vtCh>=0?800:2000))}
 loadCfg().then(loop);
 </script></body></html>)HTML";

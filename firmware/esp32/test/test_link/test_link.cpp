@@ -216,6 +216,19 @@ static void test_target_via_link(void)
     }
     TEST_ASSERT_TRUE(logged);
     TEST_ASSERT_TRUE(r.m().detail_valid[0]);
+
+    /* run reports: the last one of valve 1 is the move to 65 % */
+    int last = -1;
+    for (uint8_t i = 0; i < r.m().move_count; i++) {
+        if (r.m().move(i).m.channel == 0) {
+            last = i;
+        }
+    }
+    TEST_ASSERT_TRUE(last >= 0);
+    const vdm_evt_move_t &mv = r.m().move(static_cast<uint8_t>(last)).m;
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_MOVE, mv.job);
+    TEST_ASSERT_EQUAL_UINT16(650, mv.target);
+    TEST_ASSERT_EQUAL_UINT16(s.actual, mv.to);
 }
 
 static void test_noisy_wire(void)

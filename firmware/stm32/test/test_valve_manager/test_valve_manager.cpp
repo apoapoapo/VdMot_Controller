@@ -127,6 +127,33 @@ static void test_endpoints_run_into_endstop(void)
     TEST_ASSERT_EQUAL_UINT16(0, st(r, 0).actual);
 }
 
+static void test_move_events(void)
+{
+    Rig r;
+    r.vm.setTarget(0, 500);
+    TEST_ASSERT_TRUE(r.settle());
+    vdm_evt_move_t e;
+    while (r.vm.popMoveEvent(e)) {
+        /* detection, calibration and the first move */
+    }
+    uint16_t from = st(r, 0).actual;
+    r.vm.setTarget(0, 300);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_TRUE(r.vm.popMoveEvent(e));
+    TEST_ASSERT_EQUAL_UINT8(0, e.channel);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_MOVE, e.job);
+    TEST_ASSERT_EQUAL_UINT8(0, e.open);
+    TEST_ASSERT_EQUAL_UINT8(VDM_RUN_TARGET, e.end);
+    TEST_ASSERT_EQUAL_UINT16(from, e.from);
+    TEST_ASSERT_EQUAL_UINT16(st(r, 0).actual, e.to);
+    TEST_ASSERT_EQUAL_UINT16(300, e.target);
+    /* 20 % of the closing stroke (5000 pulses in the simulation) */
+    TEST_ASSERT_UINT32_WITHIN(20, 1000, e.target_pulses);
+    TEST_ASSERT_TRUE(e.pulses >= e.target_pulses);
+    TEST_ASSERT_TRUE(e.iv_mean_10us > 0);
+    TEST_ASSERT_TRUE(e.iv_min_10us <= e.iv_mean_10us && e.iv_mean_10us <= e.iv_max_10us);
+}
+
 static void test_small_steps_are_skipped(void)
 {
     Rig r;
@@ -397,6 +424,7 @@ int main(void)
     RUN_TEST(test_valve_fully_open_at_boot);
     RUN_TEST(test_random_moves_do_not_drift);
     RUN_TEST(test_endpoints_run_into_endstop);
+    RUN_TEST(test_move_events);
     RUN_TEST(test_small_steps_are_skipped);
     RUN_TEST(test_only_one_motor_at_a_time_and_all_channels_served);
     RUN_TEST(test_not_connected_channel);

@@ -73,6 +73,7 @@ typedef enum {
     VDM_EVT_SENSOR_SCAN_DONE = 0x84,
     VDM_EVT_LINK_TIMEOUT = 0x85,
     VDM_EVT_LOG = 0x86,
+    VDM_EVT_MOVE = 0x87,
 } vdm_msg_t;
 
 /* ---------------------------------------------------------------------- */
@@ -166,6 +167,27 @@ typedef enum {
     VDM_FAULT_COUNT_MISMATCH = 7,
 } vdm_fault_t;
 #define VDM_FAULT_LAST VDM_FAULT_COUNT_MISMATCH
+
+/* EVT_MOVE: what the motor run was for */
+typedef enum {
+    VDM_JOB_MOVE = 0,
+    VDM_JOB_REFERENCE = 1,
+    VDM_JOB_CALIBRATE = 2,
+    VDM_JOB_DETECT = 3,
+} vdm_job_t;
+#define VDM_JOB_LAST VDM_JOB_DETECT
+
+/* EVT_MOVE: why the motor run ended */
+typedef enum {
+    VDM_RUN_TARGET = 0,  /* requested number of pulses counted */
+    VDM_RUN_ENDSTOP = 1, /* current threshold or stall */
+    VDM_RUN_OPEN_CIRCUIT = 2,
+    VDM_RUN_OVERCURRENT = 3,
+    VDM_RUN_TIMEOUT = 4,
+    VDM_RUN_NO_PULSES = 5,
+    VDM_RUN_ABORTED = 6,
+} vdm_run_end_t;
+#define VDM_RUN_LAST VDM_RUN_ABORTED
 
 typedef enum {
     VDM_SENSOR_TEMP_DS18B20 = 1,
@@ -318,6 +340,31 @@ typedef struct {
     uint32_t close_counts;
     uint8_t retries;
 } vdm_evt_calibration_t;
+
+/* One motor run (EVT_MOVE), for diagnosing the position tracking. Pulse
+ * intervals are measured while the motor is driven, without the first two
+ * (start-up); "short" and "long" are intervals below 1/2 and above 1.6
+ * times the running average (extra and missed pulses). */
+typedef struct {
+    uint8_t channel;
+    uint8_t job;            /* vdm_job_t */
+    uint8_t open;           /* 1 = opening, 0 = closing */
+    uint8_t end;            /* vdm_run_end_t */
+    uint16_t from;          /* position before, 0.1 %, VDM_POS_UNKNOWN */
+    uint16_t to;            /* position after, 0.1 %, VDM_POS_UNKNOWN */
+    uint16_t target;        /* channel target at the start, 0.1 % */
+    uint32_t target_pulses; /* 0 = until the endstop */
+    uint32_t pulses;        /* counted while driven */
+    uint16_t coast_pulses;  /* counted after switching off */
+    uint32_t duration_ms;
+    uint16_t mean_ma10;
+    uint16_t peak_ma10;
+    uint16_t iv_min_10us; /* pulse intervals in 10 us */
+    uint16_t iv_mean_10us;
+    uint16_t iv_max_10us;
+    uint16_t iv_short;
+    uint16_t iv_long;
+} vdm_evt_move_t;
 
 typedef struct {
     uint8_t total;

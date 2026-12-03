@@ -39,9 +39,16 @@ struct LogEntry {
     char text[VDM_LOG_TEXT_MAX + 1];
 };
 
+/* report of one motor run (EVT_MOVE) with the ESP time it arrived */
+struct MoveEntry {
+    uint32_t ms;
+    vdm_evt_move_t m;
+};
+
 struct Model {
     static constexpr uint8_t kMaxSensors = 96;
     static constexpr uint8_t kLogSize = 16;
+    static constexpr uint8_t kMoveLogSize = 32;
 
     LinkState state = LinkState::Disconnected;
     uint32_t state_since_ms = 0;
@@ -76,6 +83,18 @@ struct Model {
     uint8_t log_count = 0;
 
     void addLog(uint32_t ms, uint8_t level, const char *text, size_t len);
+
+    /* last motor runs of all channels, oldest first */
+    MoveEntry moves[kMoveLogSize]{};
+    uint8_t move_head = 0;
+    uint8_t move_count = 0;
+    uint32_t move_seq = 0; /* number of runs received */
+
+    void addMove(uint32_t ms, const vdm_evt_move_t &m);
+    const MoveEntry &move(uint8_t i) const /* 0 = oldest */
+    {
+        return moves[(move_head + i) % kMoveLogSize];
+    }
 };
 
 } // namespace vdm

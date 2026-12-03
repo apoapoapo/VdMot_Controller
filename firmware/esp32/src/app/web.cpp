@@ -339,6 +339,7 @@ void handleState()
     }
     doc["device"] = config().device.name;
     doc["config"] = settingsLoadInfo();
+    doc["move_seq"] = m.move_seq;
 
     JsonObject link = doc.createNestedObject("link");
     link["state"] = vdm::linkStateName(m.state);
@@ -489,6 +490,50 @@ void handleLog()
     }
     server.sendContent("]");
     server.sendContent(""); /* end of the chunked answer */
+}
+
+/* reports of the last motor runs (EVT_MOVE), newest first; ?ch= filters */
+void handleMoves()
+{
+    if (!authorized()) {
+        return;
+    }
+    char err[8];
+    readModel(g_model, err, sizeof(err));
+    long ch = server.hasArg("ch") ? server.arg("ch").toInt() : -1;
+    uint32_t now = millis();
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    char buf[320];
+    int n = snprintf(buf, sizeof(buf), "{\"seq\":%lu,\"moves\":[",
+                     static_cast<unsigned long>(g_model.move_seq));
+    server.sendContent(buf, n);
+    bool first = true;
+    for (int i = g_model.move_count - 1; i >= 0; i--) {
+        const vdm::MoveEntry &e = g_model.move(static_cast<uint8_t>(i));
+        const vdm_evt_move_t &m = e.m;
+        if (ch >= 0 && m.channel != ch) {
+            continue;
+        }
+        n = snprintf(buf, sizeof(buf),
+                     "%s{\"age_s\":%lu,\"ch\":%u,\"job\":%u,\"open\":%u,\"end\":%u,"
+                     "\"from\":%u,\"to\":%u,\"target\":%u,\"target_pulses\":%lu,"
+                     "\"pulses\":%lu,\"coast\":%u,\"ms\":%lu,\"mean_ma10\":%u,"
+                     "\"peak_ma10\":%u,\"iv_min\":%u,\"iv_mean\":%u,\"iv_max\":%u,"
+                     "\"iv_short\":%u,\"iv_long\":%u}",
+                     first ? "" : ",", static_cast<unsigned long>((now - e.ms) / 1000u), m.channel,
+                     m.job, m.open, m.end, m.from, m.to, m.target,
+                     static_cast<unsigned long>(m.target_pulses),
+                     static_cast<unsigned long>(m.pulses), m.coast_pulses,
+                     static_cast<unsigned long>(m.duration_ms), m.mean_ma10, m.peak_ma10,
+                     m.iv_min_10us, m.iv_mean_10us, m.iv_max_10us, m.iv_short, m.iv_long);
+        if (n > 0 && n < static_cast<int>(sizeof(buf))) {
+            server.sendContent(buf, n);
+            first = false;
+        }
+    }
+    server.sendContent("]}");
+    server.sendContent("");
 }
 
 void handleTarget()
@@ -1051,6 +1096,7 @@ void webBegin()
     server.on("/api/onewire/calibration", HTTP_POST, handleCalibrationPost);
     server.on("/api/target", HTTP_POST, handleTarget);
     server.on("/api/valvetest", HTTP_POST, handleValveTest);
+    server.on("/api/moves", HTTP_GET, handleMoves);
     server.on("/api/calibrate", HTTP_POST, [] { handleMaskCommand(CommandType::Calibrate); });
     server.on("/api/detect", HTTP_POST, [] { handleMaskCommand(CommandType::Detect); });
     server.on("/api/stop", HTTP_POST, [] { handleMaskCommand(CommandType::Stop); });

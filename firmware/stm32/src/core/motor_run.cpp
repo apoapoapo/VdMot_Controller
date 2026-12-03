@@ -52,6 +52,16 @@ bool MotorRun::start(const RunParams &params)
     peak_ = 0;
     peak_all_ = 0;
     outcome_ = RunOutcome::None;
+    coast_pulses_ = 0;
+    last_us_ = 0;
+    iv_seen_ = 0;
+    iv_cnt_ = 0;
+    iv_min_ = 0;
+    iv_max_ = 0;
+    iv_sum_ = 0;
+    iv_avg_x8_ = 0;
+    iv_short_ = 0;
+    iv_long_ = 0;
 
     releaseFence();
     phase_ = kRunning;
@@ -108,6 +118,13 @@ RunResult MotorRun::result() const
     }
     r.peak_ma10 = peak_;
     r.peak_all_ma10 = peak_all_;
+    r.coast_pulses = coast_pulses_;
+    r.iv_count = iv_cnt_;
+    r.iv_min_us = iv_min_;
+    r.iv_max_us = iv_max_;
+    r.iv_mean_us = iv_cnt_ ? static_cast<uint32_t>(iv_sum_ / iv_cnt_) : 0;
+    r.iv_short = iv_short_;
+    r.iv_long = iv_long_;
     return r;
 }
 
@@ -132,7 +149,7 @@ void MotorRun::finish(RunOutcome outcome)
     phase_ = kCoasting;
 }
 
-void MotorRun::onPulse()
+void MotorRun::onPulse(uint32_t now_us)
 {
     uint8_t p = phase_;
     if (p != kRunning && p != kCoasting) {
@@ -140,6 +157,34 @@ void MotorRun::onPulse()
     }
     uint32_t n = pulses_ + 1u;
     pulses_ = n;
+    if (p == kCoasting || target_hit_) {
+        coast_pulses_++;
+    } else {
+        /* intervals while driven: the first ones are the start-up */
+        if (n > 1u) {
+            uint32_t iv = now_us - last_us_;
+            if (++iv_seen_ > kIvSkip) {
+                if (iv_cnt_ == 0) {
+                    iv_min_ = iv_max_ = iv;
+                    iv_avg_x8_ = iv * 8u;
+                } else {
+                    uint32_t avg = iv_avg_x8_ / 8u;
+                    if (iv * 2u < avg) {
+                        iv_short_++;
+                    } else if (iv * 10u > avg * 16u) {
+                        iv_long_++;
+                    }
+                    iv_min_ = iv < iv_min_ ? iv : iv_min_;
+                    iv_max_ = iv > iv_max_ ? iv : iv_max_;
+                    /* average over ~8 intervals, follows the speed */
+                    iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
+                }
+                iv_sum_ += iv;
+                iv_cnt_++;
+            }
+        }
+        last_us_ = now_us;
+    }
     if (p == kRunning) {
         last_pulse_ms_ = elapsed_ms_;
         turn_sum_ = sum_abs_;

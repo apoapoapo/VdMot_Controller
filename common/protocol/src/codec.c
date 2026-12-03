@@ -884,6 +884,66 @@ vdm_status_t vdm_dec_evt_scan_done(const uint8_t *p, size_t len, vdm_evt_scan_do
     return VDM_OK;
 }
 
+static bool move_valid(const vdm_evt_move_t *m)
+{
+    return m->channel < VDM_MAX_CHANNELS && m->job <= VDM_JOB_LAST && m->open <= 1u &&
+           m->end <= VDM_RUN_LAST;
+}
+
+bool vdm_enc_evt_move(const vdm_evt_move_t *in, uint8_t *out, size_t cap, size_t *out_len)
+{
+    if (!move_valid(in)) {
+        return false;
+    }
+    wr_t w = WR_INIT(out, cap);
+    w_u8(&w, in->channel);
+    w_u8(&w, in->job);
+    w_u8(&w, in->open);
+    w_u8(&w, in->end);
+    w_u16(&w, in->from);
+    w_u16(&w, in->to);
+    w_u16(&w, in->target);
+    w_u32(&w, in->target_pulses);
+    w_u32(&w, in->pulses);
+    w_u16(&w, in->coast_pulses);
+    w_u32(&w, in->duration_ms);
+    w_u16(&w, in->mean_ma10);
+    w_u16(&w, in->peak_ma10);
+    w_u16(&w, in->iv_min_10us);
+    w_u16(&w, in->iv_mean_10us);
+    w_u16(&w, in->iv_max_10us);
+    w_u16(&w, in->iv_short);
+    w_u16(&w, in->iv_long);
+    return w_done(&w, out_len);
+}
+
+vdm_status_t vdm_dec_evt_move(const uint8_t *p, size_t len, vdm_evt_move_t *out)
+{
+    if (len != VDM_EVT_MOVE_LEN) {
+        return VDM_ERR_BAD_LEN;
+    }
+    rd_t r = RD_INIT(p, len);
+    out->channel = r_u8(&r);
+    out->job = r_u8(&r);
+    out->open = r_u8(&r);
+    out->end = r_u8(&r);
+    out->from = r_u16(&r);
+    out->to = r_u16(&r);
+    out->target = r_u16(&r);
+    out->target_pulses = r_u32(&r);
+    out->pulses = r_u32(&r);
+    out->coast_pulses = r_u16(&r);
+    out->duration_ms = r_u32(&r);
+    out->mean_ma10 = r_u16(&r);
+    out->peak_ma10 = r_u16(&r);
+    out->iv_min_10us = r_u16(&r);
+    out->iv_mean_10us = r_u16(&r);
+    out->iv_max_10us = r_u16(&r);
+    out->iv_short = r_u16(&r);
+    out->iv_long = r_u16(&r);
+    return move_valid(out) ? VDM_OK : VDM_ERR_RANGE;
+}
+
 bool vdm_enc_evt_log(uint8_t level, const char *text, size_t text_len, uint8_t *out, size_t cap,
                      size_t *out_len)
 {

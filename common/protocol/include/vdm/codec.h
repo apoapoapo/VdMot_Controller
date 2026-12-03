@@ -31,6 +31,7 @@ extern "C" {
 #define VDM_DIAG_LEN 36u
 #define VDM_EVT_CALIBRATION_LEN 11u
 #define VDM_EVT_SCAN_DONE_LEN 4u
+#define VDM_EVT_MOVE_LEN 38u
 
 /* ---------------------------------------------------------------------- */
 /* Responses: [status] [detail]? [body]?                                   */
@@ -126,6 +127,9 @@ bool vdm_enc_evt_scan_done(const vdm_evt_scan_done_t *in, uint8_t *out, size_t c
 vdm_status_t vdm_dec_evt_scan_done(const uint8_t *p, size_t len, vdm_evt_scan_done_t *out);
 
 /* EVT_LOG: `text` need not be null-terminated, `text_len` <= VDM_LOG_TEXT_MAX */
+bool vdm_enc_evt_move(const vdm_evt_move_t *in, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_evt_move(const uint8_t *p, size_t len, vdm_evt_move_t *out);
+
 bool vdm_enc_evt_log(uint8_t level, const char *text, size_t text_len, uint8_t *out, size_t cap,
                      size_t *out_len);
 vdm_status_t vdm_dec_evt_log(const uint8_t *p, size_t len, vdm_evt_log_t *out);

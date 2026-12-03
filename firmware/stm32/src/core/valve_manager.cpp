@@ -341,6 +341,91 @@ void ValveManager::pushCalibrationEvent(uint8_t ch, uint8_t result, uint32_t ope
     cal_count_++;
 }
 
+namespace
+{
+
+uint16_t sat16(uint32_t v)
+{
+    return v > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(v);
+}
+
+uint8_t runEnd(RunOutcome o)
+{
+    switch (o) {
+    case RunOutcome::Endstop:
+        return VDM_RUN_ENDSTOP;
+    case RunOutcome::OpenCircuit:
+        return VDM_RUN_OPEN_CIRCUIT;
+    case RunOutcome::Overcurrent:
+        return VDM_RUN_OVERCURRENT;
+    case RunOutcome::Timeout:
+        return VDM_RUN_TIMEOUT;
+    case RunOutcome::NoPulses:
+        return VDM_RUN_NO_PULSES;
+    case RunOutcome::Aborted:
+        return VDM_RUN_ABORTED;
+    default:
+        return VDM_RUN_TARGET;
+    }
+}
+
+} // namespace
+
+void ValveManager::pushMoveEvent(const RunResult &r)
+{
+    const Channel &c = ch_[job_ch_];
+    vdm_evt_move_t e{};
+    e.channel = job_ch_;
+    switch (job_) {
+    case Job::Reference:
+        e.job = VDM_JOB_REFERENCE;
+        break;
+    case Job::Calibrate:
+        e.job = VDM_JOB_CALIBRATE;
+        break;
+    case Job::Detect:
+        e.job = VDM_JOB_DETECT;
+        break;
+    default:
+        e.job = VDM_JOB_MOVE;
+        break;
+    }
+    e.open = job_dir_ == Dir::Open ? 1u : 0u;
+    e.end = stop_requested_ ? static_cast<uint8_t>(VDM_RUN_ABORTED) : runEnd(r.outcome);
+    e.from = run_start_pos_;
+    e.to = c.p.calibrated ? actualPermille(c) : static_cast<uint16_t>(VDM_POS_UNKNOWN);
+    e.target = run_start_target_;
+    e.target_pulses = run_target_pulses_;
+    e.pulses = r.pulses - r.coast_pulses;
+    e.coast_pulses = sat16(r.coast_pulses);
+    e.duration_ms = r.duration_ms;
+    e.mean_ma10 = r.mean_ma10;
+    e.peak_ma10 = r.peak_ma10;
+    e.iv_min_10us = sat16(r.iv_min_us / 10u);
+    e.iv_mean_10us = sat16(r.iv_mean_us / 10u);
+    e.iv_max_10us = sat16(r.iv_max_us / 10u);
+    e.iv_short = r.iv_short;
+    e.iv_long = r.iv_long;
+
+    if (move_count_ == kMoveEventQueue) {
+        move_head_ = static_cast<uint8_t>((move_head_ + 1u) % kMoveEventQueue);
+        move_count_--;
+    }
+    move_events_[(move_head_ + move_count_) % kMoveEventQueue] = e;
+    move_count_++;
+}
+
+bool ValveManager::popMoveEvent(vdm_evt_move_t &evt)
+{
+    if (move_count_ == 0) {
+        return false;
+    }
+    evt = move_events_[move_head_];
+    move_head_ = static_cast<uint8_t>((move_head_ + 1u) % kMoveEventQueue);
+    move_count_--;
+    return true;
+}
+
 bool ValveManager::popCalibrationEvent(vdm_evt_calibration_t &evt)
 {
     if (cal_count_ == 0) {
@@ -488,6 +573,8 @@ void ValveManager::beginRun(uint32_t now_ms)
 
     run_start_ms_ = now_ms;
     run_start_ppm_ = c.pos_ppm;
+    run_start_pos_ = c.p.calibrated ? actualPermille(c) : static_cast<uint16_t>(VDM_POS_UNKNOWN);
+    run_start_target_ = c.target;
     last_live_ms_ = now_ms;
     if (!run_.start(p)) {
         /* cannot happen in normal operation; retry on the next tick */
@@ -639,6 +726,8 @@ void ValveManager::onRunDone(const RunResult &r, uint32_t now_ms)
             handleFailure(r, now_ms);
         }
     }
+
+    pushMoveEvent(r);
 
     if (continue_job) {
         motor_.select(job_ch_, job_dir_);

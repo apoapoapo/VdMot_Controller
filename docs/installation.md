@@ -101,7 +101,9 @@ every 5 minutes (it assumes a hang), which does no harm.
   valve by hand, or use the step buttons; with a flow meter on the
   manifold this shows where the flow starts and where it stops changing.
   Approach the same position from above and from below to see the
-  play of the valve.
+  play of the valve. *Runs of this valve* shows each run with the counted
+  pulses and the pulse intervals (needs the ESP32 and the STM32 firmware
+  of the same version).
 - Currents (mA column) while moving and the endstop detection: does it stop
   at the endstop promptly? Faults like *timeout* or *no pulses* point to
   wrong thresholds – the motor parameters can be changed on the page.

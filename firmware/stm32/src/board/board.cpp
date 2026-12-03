@@ -81,7 +81,7 @@ void onTimer()
 
 void onPulse()
 {
-    g_run->onPulse();
+    g_run->onPulse(micros());
 }
 
 } // namespace

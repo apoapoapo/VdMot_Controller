@@ -56,6 +56,14 @@ struct RunResult {
                              * (up to the last pulse, so a stall does not count) */
     uint16_t peak_ma10;     /* peak filtered |I| after the inrush blanking */
     uint16_t peak_all_ma10; /* peak filtered |I| over the whole run, inrush included */
+    uint32_t coast_pulses;  /* part of `pulses` counted after switching off */
+    /* intervals between pulses while driven, without the first kIvSkip */
+    uint32_t iv_count;
+    uint32_t iv_min_us;
+    uint32_t iv_mean_us;
+    uint32_t iv_max_us;
+    uint16_t iv_short; /* below 1/2 of the running average: extra pulse? */
+    uint16_t iv_long;  /* above 1.6 times the running average: missed pulse? */
 };
 
 class MotorRun
@@ -72,6 +80,8 @@ class MotorRun
      * inrush blanking is used */
     static constexpr uint16_t kDynRefSamples = 300;
     static constexpr uint16_t kCoastMs = 100;
+    /* start-up intervals not used for the interval statistics */
+    static constexpr uint8_t kIvSkip = 2;
 
     explicit MotorRun(MotorPort &port) : port_(port) {}
 
@@ -99,7 +109,13 @@ class MotorRun
 
     /* --- interrupt context --------------------------------------------- */
 
-    void onPulse();
+    /* `now_us`: free-running microsecond clock (wraps) for the pulse
+     * intervals; without it the 1 ms sample clock is used */
+    void onPulse(uint32_t now_us);
+    void onPulse()
+    {
+        onPulse(elapsed_ms_ * 1000u);
+    }
     void onSample(int16_t current_ma10);
 
   private:
@@ -133,6 +149,18 @@ class MotorRun
     uint16_t peak_ = 0;
     uint16_t peak_all_ = 0;
     RunOutcome outcome_ = RunOutcome::None;
+
+    /* pulse statistics, interrupt context */
+    uint32_t coast_pulses_ = 0;
+    uint32_t last_us_ = 0;
+    uint32_t iv_seen_ = 0; /* intervals since the start */
+    uint32_t iv_cnt_ = 0;  /* intervals in the statistics */
+    uint32_t iv_min_ = 0;
+    uint32_t iv_max_ = 0;
+    uint64_t iv_sum_ = 0;
+    uint32_t iv_avg_x8_ = 0; /* running average * 8 */
+    uint16_t iv_short_ = 0;
+    uint16_t iv_long_ = 0;
 };
 
 } // namespace vdm

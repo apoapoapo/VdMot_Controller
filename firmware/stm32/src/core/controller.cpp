@@ -214,6 +214,13 @@ void Controller::sendEvents(uint32_t now_ms)
         }
     }
 
+    vdm_evt_move_t mv;
+    while (valves_.popMoveEvent(mv)) {
+        if (vdm_enc_evt_move(&mv, buf, sizeof(buf), &n)) {
+            link_.sendEvent(VDM_EVT_MOVE, buf, n);
+        }
+    }
+
     evt_pending_ |= valves_.takeChanged();
     for (uint8_t ch = 0; ch < VDM_MAX_CHANNELS && evt_pending_ != 0; ch++) {
         uint16_t bit = static_cast<uint16_t>(1u << ch);

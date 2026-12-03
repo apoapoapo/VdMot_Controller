@@ -119,6 +119,8 @@ class ValveManager
     uint16_t takeChanged();
     /* Next calibration result, false if none is pending. */
     bool popCalibrationEvent(vdm_evt_calibration_t &evt);
+    /* Report of the next finished motor run, false if none is pending. */
+    bool popMoveEvent(vdm_evt_move_t &evt);
     bool motorBusy() const
     {
         return step_ != Step::Idle;
@@ -210,6 +212,8 @@ class ValveManager
     uint32_t step_since_ms_ = 0;
     uint32_t run_start_ms_ = 0;
     int32_t run_start_ppm_ = 0;
+    uint16_t run_start_pos_ = 0; /* 0.1 % or VDM_POS_UNKNOWN */
+    uint16_t run_start_target_ = 0;
     uint32_t run_target_pulses_ = 0;
     bool stop_requested_ = false;
 
@@ -229,6 +233,12 @@ class ValveManager
     vdm_evt_calibration_t cal_events_[kCalEventQueue];
     uint8_t cal_head_ = 0;
     uint8_t cal_count_ = 0;
+
+    void pushMoveEvent(const RunResult &r);
+    static constexpr uint8_t kMoveEventQueue = 4;
+    vdm_evt_move_t move_events_[kMoveEventQueue];
+    uint8_t move_head_ = 0;
+    uint8_t move_count_ = 0;
 };
 
 } // namespace vdm

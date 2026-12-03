@@ -81,9 +81,47 @@ static void test_target_reached_counts_coast_pulses(void)
     vdm::RunResult r = run->result();
     TEST_ASSERT_EQUAL(RunOutcome::TargetReached, r.outcome);
     TEST_ASSERT_EQUAL_UINT32(102, r.pulses);
+    TEST_ASSERT_EQUAL_UINT32(2, r.coast_pulses);
     TEST_ASSERT_FALSE(run->start(params())); /* not released yet */
     run->release();
     TEST_ASSERT_TRUE(run->start(params()));
+}
+
+static void test_pulse_interval_statistics(void)
+{
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    /* start-up: two slow intervals, not used */
+    run->onPulse(us);
+    run->onPulse(us += 30000);
+    run->onPulse(us += 20000);
+    /* steady 10 ms, one extra pulse (3 + 7 ms) and one missed pulse (20 ms) */
+    for (int i = 0; i < 20; i++) {
+        run->onPulse(us += 10000);
+    }
+    run->onPulse(us += 3000);
+    run->onPulse(us += 7000);
+    for (int i = 0; i < 10; i++) {
+        run->onPulse(us += 10000);
+    }
+    run->onPulse(us += 20000);
+    for (int i = 0; i < 10; i++) {
+        run->onPulse(us += 10000);
+    }
+    run->abort();
+    run->onSample(200);
+    run->onPulse(us += 15000); /* coasting: not in the statistics */
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL(RunOutcome::Aborted, r.outcome);
+    TEST_ASSERT_EQUAL_UINT32(47, r.pulses);
+    TEST_ASSERT_EQUAL_UINT32(1, r.coast_pulses);
+    TEST_ASSERT_EQUAL_UINT32(43, r.iv_count);
+    TEST_ASSERT_EQUAL_UINT32(3000, r.iv_min_us);
+    TEST_ASSERT_EQUAL_UINT32(20000, r.iv_max_us);
+    TEST_ASSERT_EQUAL_UINT32(10000, r.iv_mean_us); /* 430 ms / 43 */
+    TEST_ASSERT_EQUAL_UINT16(1, r.iv_short);
+    TEST_ASSERT_EQUAL_UINT16(1, r.iv_long);
 }
 
 static void test_endstop_relative_threshold(void)
@@ -248,6 +286,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_target_reached_counts_coast_pulses);
+    RUN_TEST(test_pulse_interval_statistics);
     RUN_TEST(test_endstop_relative_threshold);
     RUN_TEST(test_endstop_negative_current);
     RUN_TEST(test_inrush_is_blanked);

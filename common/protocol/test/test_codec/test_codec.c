@@ -429,6 +429,35 @@ static void test_events(void)
     TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_evt_scan_done(buf, n, &s2));
     TEST_ASSERT_EQUAL_MEMORY(&s, &s2, sizeof(s));
 
+    vdm_evt_move_t m = {.channel = 11,
+                        .job = VDM_JOB_MOVE,
+                        .open = 0,
+                        .end = VDM_RUN_TARGET,
+                        .from = 345,
+                        .to = 200,
+                        .target = 200,
+                        .target_pulses = 651,
+                        .pulses = 652,
+                        .coast_pulses = 9,
+                        .duration_ms = 9120,
+                        .mean_ma10 = 214,
+                        .peak_ma10 = 260,
+                        .iv_min_10us = 1210,
+                        .iv_mean_10us = 1388,
+                        .iv_max_10us = 2930,
+                        .iv_short = 0,
+                        .iv_long = 3},
+                   m2;
+    TEST_ASSERT_TRUE(vdm_enc_evt_move(&m, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL_size_t(VDM_EVT_MOVE_LEN, n);
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_evt_move(buf, n, &m2));
+    TEST_ASSERT_EQUAL_MEMORY(&m, &m2, sizeof(m));
+    TEST_ASSERT_EQUAL(VDM_ERR_BAD_LEN, vdm_dec_evt_move(buf, n - 1, &m2));
+    buf[3] = VDM_RUN_LAST + 1; /* end */
+    TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_evt_move(buf, n, &m2));
+    m.channel = VDM_MAX_CHANNELS;
+    TEST_ASSERT_FALSE(vdm_enc_evt_move(&m, buf, sizeof(buf), &n));
+
     const char *msg = "valve 3: endstop not reached";
     vdm_evt_log_t l;
     TEST_ASSERT_TRUE(vdm_enc_evt_log(VDM_LOG_WARN, msg, strlen(msg), buf, sizeof(buf), &n));

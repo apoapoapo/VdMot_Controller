@@ -661,6 +661,13 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         desired_dirty_ |= desired_valid_;
         return;
     }
+    case VDM_EVT_MOVE: {
+        vdm_evt_move_t mv;
+        if (vdm_dec_evt_move(f.payload, f.len, &mv) == VDM_OK) {
+            model_.addMove(now_ms, mv);
+        }
+        return;
+    }
     case VDM_EVT_LOG: {
         vdm_evt_log_t l;
         if (vdm_dec_evt_log(f.payload, f.len, &l) == VDM_OK) {
