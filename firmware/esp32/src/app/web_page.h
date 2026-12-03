@@ -81,15 +81,15 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <tbody id="valves"></tbody></table></section>
 <section><h2>Valve test</h2>
 <p class="intro">Moves one valve by hand, e.g. to find with the flow meter of the manifold where the flow starts and where it stops changing. During the test the valve is not controlled and not limited; the test ends with “End test” or 30 min after the last action, then the valve goes back to its normal position. Positions are % of the calibrated stroke; the STM32 skips moves below 0.5 %.</p>
-<div class="row"><select id=vtch></select><button onclick="vtStart()">Start test</button><button onclick="vtEnd()" id=vtendb disabled>End test</button></div>
+<div class="row"><select id=vtch onchange="vtSeq=-1;refresh()"></select><button onclick="vtStart()">Start test</button><button onclick="vtEnd()" id=vtendb disabled>End test</button></div>
 <div id=vtbox style="display:none"><div class=vtpos><span id=vtact>–</span><small id=vtinfo class=mut></small></div>
 <div class=vtgrid><button class=vth id=vtclose>▼ Close<small>hold to move</small></button><button class=vth id=vtopen>▲ Open<small>hold to move</small></button></div>
 <div class=vtsteps><button onclick="vtStep(-50)">−5</button><button onclick="vtStep(-10)">−1</button><button onclick="vtStep(-5)">−0.5</button>
 <button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
-<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div>
-<h2 style="margin-top:12px" title="reported by the STM32 after every motor run">Runs of this valve</h2>
+<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div></div>
+<h2 style="margin-top:12px" title="reported by the STM32 after every motor run">Runs of the selected valve</h2>
 <p class="intro">Pulses: counted while driven + after switching off (requested). Intervals between the pulses min / mean / max; <i>short</i> (below half the average) are extra edges of the pulse detection and are ignored, <i>long</i> (above 1.6 times) at missed ones – a few long ones at an endstop are normal (the motor slows down).</p>
-<div id=vtmoves class=mut>No runs yet</div></div></section>
+<div id=vtmoves class=mut>No runs yet</div></section>
 </div>
 
 <div class="tab" id="tab-rooms">
@@ -474,8 +474,10 @@ function renderVt(s){vtCh=s.ctl.valves.findIndex(v=>v.test);
 const o=s.valves.filter(v=>v.mode!==0).map(v=>`<option value=${v.ch}>Valve ${v.ch+1}${s.ctl.valves[v.ch].name?' – '+esc(s.ctl.valves[v.ch].name):''}</option>`).join('');
 if(o!==vtOpts){const k=$('vtch').value;$('vtch').innerHTML=o;vtOpts=o;if(k!=='')$('vtch').value=k}
 if(vtCh>=0)$('vtch').value=vtCh;$('vtch').disabled=vtCh>=0;$('vtendb').disabled=vtCh<0;$('vtbox').style.display=vtCh>=0?'':'none';
+/* runs of the tested valve, else of the selected one (no test needed) */
+const mch=vtCh>=0?vtCh:Number($('vtch').value);
+if($('vtch').value!==''&&(s.move_seq!==vtSeq||vtMovesCh!==mch)){vtSeq=s.move_seq;vtMovesCh=mch;loadMoves(mch)}
 if(vtCh<0)return;const v=s.valves[vtCh];
-if(s.move_seq!==vtSeq||vtMovesCh!==vtCh){vtSeq=s.move_seq;vtMovesCh=vtCh;loadMoves()}
 $('vtact').textContent=pct(v.actual)+' %';
 $('vtinfo').textContent=`target ${pct(v.target)} % · ${MODES[v.mode]||v.mode}${v.fault?' – '+FAULTS[v.fault]:''}`+(v.current?` · ${(v.current/10).toFixed(0)} mA`:'')+(flags(v.flags)?' · '+flags(v.flags):'')
 +(v.mode===2?' – no motor current: is the valve plugged in? “Detect” checks again.':v.actual===65535?' – position not known yet (reference run or calibration pending)':'')}
@@ -485,7 +487,7 @@ let vtSeq=-1,vtMovesCh=-1;
 const HIST=['<0.25','0.25–0.5','0.5–0.75','0.75–0.88','0.88–1.13','1.13–1.25','1.25–1.5','1.5–1.75','1.75–2.25','2.25–2.75','>2.75'];
 const histTxt=h=>{if(!h)return'';const t=h.reduce((a,b)=>a+b,0);if(!t)return'';const o=h.map((n,i)=>i!==4&&n?HIST[i]+': '+n:'').filter(x=>x);
 return `<br>interval / average: ${Math.round(h[4]*100/t)} % within 0.88–1.13`+(o.length?' · '+o.join(' · '):'')};
-async function loadMoves(){const ch=vtCh;const r=await fetch('/api/moves?ch='+ch).catch(()=>null);if(!r||!r.ok||ch!==vtCh)return;const j=await r.json();
+async function loadMoves(ch){const r=await fetch('/api/moves?ch='+ch).catch(()=>null);if(!r||!r.ok||ch!==vtMovesCh)return;const j=await r.json();
 const ms=v=>(v/100).toFixed(1);
 $('vtmoves').innerHTML=j.moves.slice(0,12).map(m=>`<div class=mv><b>${new Date(Date.now()-m.age_s*1000).toLocaleTimeString()} ${m.open?'▲ open':'▼ close'}</b> ${JOBS[m.job]||m.job} · <b>${pct(m.from)} → ${pct(m.to)} %</b>${m.job===0?` (target ${pct(m.target)})`:''}
 <br>pulses <b>${m.pulses}</b> + ${m.coast}${m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA

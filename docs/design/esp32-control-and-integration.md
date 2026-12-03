@@ -185,7 +185,8 @@ buttons move it by ±0.5, 1 or 5 % from the current target. The STM32
 skips moves below 0.5 %. The test ends by hand or 30 min after the last
 action; the valve then returns to its zone or manual target.
 
-Below the buttons the page lists the last runs of the valve as reported by
+Below the buttons the page lists the last runs of the selected valve (also
+without a running test) as reported by
 the STM32 (`EVT_MOVE`, see the protocol): position before and after,
 pulses counted while driven and while coasting, the requested pulses,
 duration, current and the pulse intervals with counts of suspiciously

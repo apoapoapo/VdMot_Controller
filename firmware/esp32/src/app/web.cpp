@@ -184,6 +184,8 @@ void handleIndex()
     if (!authorized()) {
         return;
     }
+    /* always the page of the running firmware, also after an update */
+    server.sendHeader("Cache-Control", "no-cache");
     server.send_P(200, "text/html", kIndexHtml);
 }
 
