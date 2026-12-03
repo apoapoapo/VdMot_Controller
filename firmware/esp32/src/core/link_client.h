@@ -170,6 +170,9 @@ class LinkClient
     uint32_t next_detail_ms_ = 0;
     uint8_t detail_idx_ = 0;
     int16_t sensor_fetch_ = -1; /* next GET_SENSORS offset, -1: none */
+    /* channels whose detail is fetched before the round robin (bit mask),
+     * after a calibration or a run changed it */
+    uint16_t detail_fetch_ = 0;
     bool fetch_config_ = false;
     bool have_evt_seq_ = false;
     uint8_t last_evt_seq_ = 0;

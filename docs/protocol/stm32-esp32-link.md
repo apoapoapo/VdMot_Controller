@@ -361,8 +361,8 @@ Shared by all channels. Fields:
 
 | Field | Type | Range | Default | Meaning |
 |---|---|---|---|---|
-| `endstop_factor_open` | u8 | 11…50 | 17 | endstop detected when the current exceeds `mean × factor/10` (opening) |
-| `endstop_factor_close` | u8 | 11…50 | 17 | as above, while closing |
+| `endstop_factor_open` | u8 | 11…50 | 17 | endstop detected when the current exceeds `running current × factor/10` (opening); the running current of the run is measured from 1.5 s after the inrush blanking on (see the load profile of `EVT_MOVE`), before that the stored mean current of the valve is used |
+| `endstop_factor_close` | u8 | 11…50 | 12 | as above, while closing. The force rises gradually over the last ~15 % of the stroke before the closing endstop; 12 stops about 200 pulses after the rise begins, 17 (the legacy value) about 600 |
 | `endstop_abs_ma` | u16 | 20…300 | 100 | absolute current limit that always triggers an endstop |
 | `inrush_blank_ms` | u16 | 50…1000 | 250 | blanking time for the inrush current |
 | `opencircuit_ma10` | u16 | 5…100 | 20 | below this current "no motor" is assumed (0.1 mA) … |

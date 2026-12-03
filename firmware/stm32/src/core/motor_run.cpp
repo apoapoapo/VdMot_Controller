@@ -82,6 +82,7 @@ bool MotorRun::start(const RunParams &params)
     blk_sum_ = 0;
     blk_n_ = 0;
     blk_start_pulses_ = 0;
+    blk_low_ = false;
     plateau_ = kNone;
     st_n_ = 0;
     en_head_ = 0;
@@ -504,15 +505,23 @@ void MotorRun::loadBlock(uint16_t filt)
         blk_start_pulses_ = n > 0xFFFEu ? 0xFFFEu : static_cast<uint16_t>(n);
     }
     blk_sum_ += filt;
+    if (filt < params_.opencircuit_ma10) {
+        blk_low_ = true;
+    }
     if (++blk_n_ < kBlockMs) {
         return;
     }
     uint16_t m = static_cast<uint16_t>(blk_sum_ / kBlockMs);
+    bool low = blk_low_;
     blk_sum_ = 0;
     blk_n_ = 0;
-    if (elapsed_ms_ > static_cast<uint32_t>(params_.inrush_blank_ms) + kPlateauAfterMs &&
+    blk_low_ = false;
+    /* only blocks with current flowing all the time */
+    if (!low && elapsed_ms_ > static_cast<uint32_t>(params_.inrush_blank_ms) + kPlateauAfterMs &&
         m < plateau_) {
+        /* the endstop threshold follows the running current of this run */
         plateau_ = m;
+        setThreshold(m);
     }
     if (st_n_ < kStartBlocks) {
         st_ma_[st_n_] = m;
@@ -649,10 +658,6 @@ void MotorRun::onSample(int16_t current_ma10)
         if (filt > peak_) {
             peak_ = filt;
         }
-        if (params_.ref_current_ma10 == 0 && sum_cnt_ == kDynRefSamples) {
-            setThreshold(static_cast<uint16_t>(sum_abs_ / sum_cnt_));
-        }
-
         if (filt > threshold_ma10_) {
             if (++endstop_cnt_ >= kEndstopSamples) {
                 finish(RunOutcome::Endstop);

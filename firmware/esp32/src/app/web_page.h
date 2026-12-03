@@ -211,8 +211,8 @@ const SYSF=[['link_timeout_s','Link timeout s','If the STM32 hears nothing from 
 ['sensor_interval_s','1-Wire interval s','How often the 1-Wire sensors are read.'],
 ['recal_after_moves','Recalibrate after moves','Automatic recalibration after this many moves. 0 = off.'],
 ['recal_after_days','Recalibrate after days','Automatic recalibration after this many days of operation. 0 = off.']];
-const MOTF=[['endstop_factor_open','Endstop factor opening (×0.1)','Endstop when the current exceeds the mean current of the move × factor/10 (17 = 1.7×). Higher: less sensitive (against false endstops of stiff valves); lower: stops earlier.'],
-['endstop_factor_close','Endstop factor closing (×0.1)','As above, while closing.'],
+const MOTF=[['endstop_factor_open','Endstop factor opening (×0.1)','Endstop when the current exceeds the running current of the move × factor/10 (17 = 1.7×; the running current is measured from 1.5 s after the start, before that the stored mean is used). Higher: less sensitive (against false endstops of stiff valves); lower: stops earlier.'],
+['endstop_factor_close','Endstop factor closing (×0.1)','As above, while closing. Near the closing endstop the force on the valve rises gradually, so this decides how hard the valve is pressed: 12 stops shortly after the rise begins (about 200 pulses), 17 presses about three times as far.'],
 ['endstop_abs_ma','Endstop current limit mA','This current always counts as endstop (safety limit).'],
 ['inrush_blank_ms','Inrush blanking ms','The current peak when the motor starts is ignored for this time.'],
 ['opencircuit_ma10','Open circuit threshold (0.1 mA)','Below this current no motor is assumed …'],

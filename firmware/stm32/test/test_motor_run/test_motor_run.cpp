@@ -491,13 +491,31 @@ static void test_dynamic_reference_without_calibration(void)
     RunParams p = params();
     p.ref_current_ma10 = 0;
     TEST_ASSERT_TRUE(run->start(p));
-    feed(800, 200, 3); /* reference measured: 20 mA */
+    feed(600, 150, 3);  /* free travel: 15 mA, not the running current */
+    feed(1500, 200, 3); /* running current measured: 20 mA */
     TEST_ASSERT_FALSE(run->done());
-    feed(200, 600, 0); /* 60 mA: above 1.7 x 20 mA, below the 100 mA limit */
+    feed(200, 600, 3); /* 60 mA: above 1.7 x 20 mA, below the 100 mA limit */
     finishCoast();
     vdm::RunResult r = run->result();
     TEST_ASSERT_EQUAL(RunOutcome::Endstop, r.outcome);
-    TEST_ASSERT_TRUE(r.duration_ms < 800 + 100); /* by current, not by stall */
+    TEST_ASSERT_EQUAL_UINT16(200, r.plateau_ma10);
+    TEST_ASSERT_TRUE(r.duration_ms < 2100 + 100); /* by current, not by stall */
+}
+
+static void test_threshold_follows_the_running_current(void)
+{
+    /* stored reference 20 mA, this run runs at 15 mA: 1.3 x 15 = 19.5 mA
+     * stops it, 1.3 x 20 would not */
+    RunParams p = params();
+    p.endstop_factor = 13;
+    TEST_ASSERT_TRUE(run->start(p));
+    feed(2500, 150, 3);
+    TEST_ASSERT_FALSE(run->done());
+    feed(500, 210, 3);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL(RunOutcome::Endstop, r.outcome);
+    TEST_ASSERT_TRUE(r.duration_ms < 2500 + 100);
 }
 
 static void test_overcurrent_even_during_blanking(void)
@@ -560,6 +578,7 @@ int main(void)
     RUN_TEST(test_no_pulses);
     RUN_TEST(test_stall_is_an_endstop);
     RUN_TEST(test_dynamic_reference_without_calibration);
+    RUN_TEST(test_threshold_follows_the_running_current);
     RUN_TEST(test_mean_current_excludes_stall);
     RUN_TEST(test_overcurrent_even_during_blanking);
     RUN_TEST(test_short_spike_is_ignored);

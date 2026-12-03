@@ -22,7 +22,7 @@ const vdm_system_config_t vdm_system_config_default = {
 
 const vdm_motor_params_t vdm_motor_params_default = {
     .endstop_factor_open = 17,
-    .endstop_factor_close = 17,
+    .endstop_factor_close = 12,
     .endstop_abs_ma = 100,
     .inrush_blank_ms = 250,
     .opencircuit_ma10 = 20,

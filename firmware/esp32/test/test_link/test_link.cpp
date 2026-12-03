@@ -233,6 +233,23 @@ static void test_target_via_link(void)
     TEST_ASSERT_EQUAL_UINT16(s.actual, mv.to);
 }
 
+static void test_detail_follows_calibration(void)
+{
+    /* the detail of a calibrated valve is fetched right away, not in the
+     * round robin over all channels */
+    Rig r;
+    uint32_t ms = 0;
+    while (!r.m().calibration_valid[0] && ms < 10u * 60u * 1000u) {
+        r.runMs(10);
+        ms += 10;
+    }
+    TEST_ASSERT_TRUE(r.m().calibration_valid[0]);
+    r.runMs(500);
+    TEST_ASSERT_TRUE(r.m().detail_valid[0]);
+    TEST_ASSERT_EQUAL_UINT32(r.m().calibration[0].open_counts, r.m().details[0].open_counts);
+    TEST_ASSERT_EQUAL_UINT32(r.m().calibration[0].close_counts, r.m().details[0].close_counts);
+}
+
 struct TestSink : vdm::CaptureSink {
     vdm_capture_info_t info{};
     std::vector<uint16_t> iv;
@@ -551,6 +568,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_handshake_and_initial_data);
     RUN_TEST(test_target_via_link);
+    RUN_TEST(test_detail_follows_calibration);
     RUN_TEST(test_capture_via_link);
     RUN_TEST(test_raw_request);
     RUN_TEST(test_noisy_wire);

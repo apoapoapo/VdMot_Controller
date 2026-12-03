@@ -315,6 +315,17 @@ bool LinkClient::pollDue(uint32_t now_ms, Request &r)
         sensor_fetch_ = -1;
         return true;
     }
+    if (detail_fetch_ != 0u) {
+        uint8_t ch = 0;
+        while ((detail_fetch_ & (1u << ch)) == 0u) {
+            ch++;
+        }
+        detail_fetch_ = static_cast<uint16_t>(detail_fetch_ & ~(1u << ch));
+        r.msg = VDM_MSG_GET_VALVE_DETAIL;
+        r.payload[0] = ch;
+        r.len = 1;
+        return true;
+    }
     if (static_cast<int32_t>(now_ms - next_diag_ms_) >= 0) {
         next_diag_ms_ = now_ms + kPollDiagMs;
         r.msg = VDM_MSG_GET_DIAG;
@@ -795,6 +806,7 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         if (vdm_dec_evt_calibration(f.payload, f.len, &c, nullptr) == VDM_OK) {
             model_.calibration[c.channel] = c;
             model_.calibration_valid[c.channel] = true;
+            detail_fetch_ = static_cast<uint16_t>(detail_fetch_ | (1u << c.channel));
             char text[96];
             int n;
             if (c.result == VDM_FAULT_NONE) {
@@ -842,6 +854,7 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         vdm_evt_move_t mv;
         if (vdm_dec_evt_move(f.payload, f.len, &mv) == VDM_OK) {
             model_.addMove(now_ms, mv);
+            detail_fetch_ = static_cast<uint16_t>(detail_fetch_ | (1u << mv.channel));
         }
         return;
     }

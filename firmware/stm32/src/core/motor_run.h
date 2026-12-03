@@ -89,9 +89,6 @@ class MotorRun
      * an endstop if the run expects one (target_pulses == 0) or if pulses
      * were counted before, otherwise the pulse detection is broken. */
     static constexpr uint16_t kStallMs = 1000;
-    /* without a reference current the mean of the first samples after the
-     * inrush blanking is used */
-    static constexpr uint16_t kDynRefSamples = 300;
     static constexpr uint16_t kCoastMs = 100;
     /* start-up intervals not used for the interval statistics */
     static constexpr uint8_t kIvSkip = 2;
@@ -107,11 +104,17 @@ class MotorRun
      * edge is checked against the same edge of the revolution before. */
     static constexpr uint8_t kPatternEdges = 6;
     /* load profile: means over blocks of kBlockMs; the first kStartBlocks
-     * and the last kEndBlocks are kept */
+     * and the last kEndBlocks are kept. The lowest block from kPlateauAfterMs
+     * after the inrush blanking on is the running current of the run; from
+     * then on the endstop threshold is relative to it instead of the
+     * reference current (a valve's force rises gradually near the closing
+     * endstop, so the threshold decides how far it is pressed). It starts
+     * late enough to skip the free travel of the spindle at the open end
+     * (measured: up to 150 pulses, 0.6 s), with its lower current. */
     static constexpr uint16_t kBlockMs = 100;
     static constexpr uint8_t kStartBlocks = 30;
     static constexpr uint8_t kEndBlocks = 40;
-    static constexpr uint16_t kPlateauAfterMs = 1000;
+    static constexpr uint16_t kPlateauAfterMs = 1500;
     /* "on the plateau": within this many percent of it */
     static constexpr uint8_t kPlateauPct = 5;
     static constexpr uint16_t kNone = 0xFFFFu;
@@ -241,6 +244,7 @@ class MotorRun
     /* load profile */
     uint32_t blk_sum_ = 0;
     uint16_t blk_n_ = 0;
+    bool blk_low_ = false;
     uint16_t blk_start_pulses_ = 0;
     uint16_t plateau_ = kNone;
     uint8_t st_n_ = 0;
