@@ -40,7 +40,8 @@ class CaptureSink
 {
   public:
     virtual ~CaptureSink() = default;
-    virtual void captureBegin(const vdm_capture_info_t &info) = 0;
+    /* false: no room for the data, nothing is fetched */
+    virtual bool captureBegin(const vdm_capture_info_t &info) = 0;
     virtual void captureChunk(const vdm_capture_chunk_t &c) = 0;
     virtual void captureEnd(const vdm_capture_info_t &info) = 0;
 };
@@ -77,6 +78,8 @@ class LinkClient
     /* records the next job of `channel` on the STM32, VDM_CAPTURE_OFF
      * disarms; once it is done the data is fetched into the sink */
     bool captureArm(uint8_t channel);
+    /* fetches a finished capture again (e.g. after an aborted fetch) */
+    bool captureFetch();
     void setCaptureSink(CaptureSink *sink)
     {
         capture_sink_ = sink;
@@ -125,6 +128,8 @@ class LinkClient
     void onCaptureInfo(const vdm_capture_info_t &info);
     void onCaptureChunk(uint8_t status, const uint8_t *body, size_t len);
     void captureStop();
+    void captureFail(const char *why);
+    void captureStart();
     /* sets lastError() and writes it to the log */
     void setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms);
 
@@ -170,6 +175,7 @@ class LinkClient
     CaptureSink *capture_sink_ = nullptr;
     uint8_t cap_part_ = 0; /* part being fetched, 0: none */
     uint16_t cap_off_ = 0;
+    bool cap_query_ = false; /* CAPTURE(off) sent after the start to learn the state */
 
     char last_error_[64] = {};
 };

@@ -93,6 +93,46 @@ void LinkClient::captureStop()
     model_.capture_fetching = false;
 }
 
+void LinkClient::captureFail(const char *why)
+{
+    captureStop();
+    snprintf(model_.capture_error, sizeof(model_.capture_error), "%s", why);
+    char msg[80];
+    int n = snprintf(msg, sizeof(msg), "capture: %s", why);
+    model_.addLog(last_contact_ms_, VDM_LOG_WARN, msg, static_cast<size_t>(n));
+}
+
+void LinkClient::captureStart()
+{
+    const vdm_capture_info_t &info = model_.capture;
+    model_.capture_complete = false;
+    model_.capture_error[0] = '\0';
+    model_.capture_edges_got = 0;
+    model_.capture_samples_got = 0;
+    if (!capture_sink_->captureBegin(info)) {
+        captureFail("no memory on the ESP32 for the data");
+        return;
+    }
+    model_.capture_fetching = true;
+    cap_part_ = info.edges > 0 ? VDM_CAPTURE_PART_EDGES : VDM_CAPTURE_PART_SAMPLES;
+    cap_off_ = 0;
+    if (cap_part_ == VDM_CAPTURE_PART_SAMPLES && info.samples == 0) {
+        captureStop();
+        model_.capture_complete = true;
+        capture_sink_->captureEnd(info);
+    }
+}
+
+bool LinkClient::captureFetch()
+{
+    if (capture_sink_ == nullptr || !model_.capture_valid ||
+        model_.capture.state != VDM_CAPTURE_DONE || cap_part_ != 0) {
+        return false;
+    }
+    captureStart();
+    return true;
+}
+
 void LinkClient::onCaptureInfo(const vdm_capture_info_t &info)
 {
     bool same = model_.capture_valid && model_.capture.seq == info.seq;
@@ -108,22 +148,7 @@ void LinkClient::onCaptureInfo(const vdm_capture_info_t &info)
     if (capture_sink_ == nullptr || (same && (model_.capture_complete || cap_part_ != 0))) {
         return;
     }
-    /* fetch the edges, then the samples */
-    model_.capture_complete = false;
-    model_.capture_fetching = true;
-    model_.capture_edges_got = 0;
-    model_.capture_samples_got = 0;
-    cap_part_ = VDM_CAPTURE_PART_EDGES;
-    cap_off_ = 0;
-    capture_sink_->captureBegin(info);
-    if (info.edges == 0) {
-        cap_part_ = VDM_CAPTURE_PART_SAMPLES;
-    }
-    if (info.samples == 0 && cap_part_ == VDM_CAPTURE_PART_SAMPLES) {
-        captureStop();
-        model_.capture_complete = true;
-        capture_sink_->captureEnd(info);
-    }
+    captureStart();
 }
 
 void LinkClient::onCaptureChunk(uint8_t status, const uint8_t *body, size_t len)
@@ -133,10 +158,15 @@ void LinkClient::onCaptureChunk(uint8_t status, const uint8_t *body, size_t len)
     }
     static vdm_capture_chunk_t c;
     const vdm_capture_info_t &info = model_.capture;
-    if (status != VDM_OK || vdm_dec_capture_chunk(body, len, &c) != VDM_OK || c.seq != info.seq ||
+    if (status != VDM_OK) {
+        char why[40];
+        snprintf(why, sizeof(why), "fetch aborted, STM32 status %u", status);
+        captureFail(why);
+        return;
+    }
+    if (vdm_dec_capture_chunk(body, len, &c) != VDM_OK || c.seq != info.seq ||
         c.part != cap_part_ || c.offset != cap_off_ || c.count == 0) {
-        /* a new capture or an error: the event of the new one restarts it */
-        captureStop();
+        captureFail("fetch aborted, unexpected data");
         return;
     }
     capture_sink_->captureChunk(c);
@@ -154,6 +184,10 @@ void LinkClient::onCaptureChunk(uint8_t status, const uint8_t *body, size_t len)
         captureStop();
         model_.capture_complete = true;
         capture_sink_->captureEnd(info);
+        char msg[80];
+        int n = snprintf(msg, sizeof(msg), "capture: valve %u fetched (%u edges, %u samples)",
+                         info.channel + 1u, info.edges, info.samples);
+        model_.addLog(last_contact_ms_, VDM_LOG_INFO, msg, static_cast<size_t>(n));
     }
 }
 
@@ -443,7 +477,17 @@ void LinkClient::onConnected(uint32_t now_ms)
     next_detail_ms_ = now_ms;
     sensor_fetch_ = 0;
     desired_dirty_ |= desired_valid_; /* resend what the user asked for */
-    captureStop();                    /* the STM32 may have restarted */
+    /* after the ESP32 start: ask for a finished capture (disarming keeps
+     * it; the response carries the state) */
+    if (capture_sink_ != nullptr && !model_.capture_valid && !cap_query_) {
+        cap_query_ = captureArm(VDM_CAPTURE_OFF);
+    }
+    /* an interrupted fetch starts again; if the STM32 restarted, it
+     * answers ERR_STATE */
+    if (cap_part_ != 0) {
+        captureStop();
+        captureStart();
+    }
 }
 
 void LinkClient::setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms)
@@ -581,10 +625,12 @@ void LinkClient::onResponse(const vdm_frame_t &f, uint32_t now_ms)
         return;
     }
     case VDM_MSG_CAPTURE: {
+        bool query = cap_query_;
+        cap_query_ = false;
         vdm_capture_info_t ci;
         if (status == VDM_OK && vdm_dec_capture_info(body, body_len, &ci) == VDM_OK) {
             onCaptureInfo(ci);
-        } else if (status != VDM_OK) {
+        } else if (status != VDM_OK && !query) {
             setError("capture", status, detail, now_ms);
         }
         return;

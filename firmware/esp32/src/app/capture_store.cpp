@@ -14,13 +14,15 @@ namespace app
 namespace
 {
 
+/* three blocks instead of one of 38 KB: easier to get on a used heap */
 struct Data {
-    uint16_t iv_us[VDM_CAPTURE_MAX_EDGES];
-    uint8_t cls[VDM_CAPTURE_MAX_EDGES];
-    int16_t ma10[VDM_CAPTURE_MAX_SAMPLES];
+    uint16_t *iv_us;
+    uint8_t *cls;
+    int16_t *ma10;
 };
 
 SemaphoreHandle_t g_lock = nullptr;
+Data g_buf{};
 Data *g_data = nullptr;
 vdm_capture_info_t g_info{};
 bool g_complete = false;
@@ -39,9 +41,21 @@ struct Lock {
 
 } // namespace
 
-void captureStoreInit()
+bool captureStoreInit()
 {
     g_lock = xSemaphoreCreateMutex();
+    g_buf.iv_us = static_cast<uint16_t *>(malloc(VDM_CAPTURE_MAX_EDGES * sizeof(uint16_t)));
+    g_buf.cls = static_cast<uint8_t *>(malloc(VDM_CAPTURE_MAX_EDGES));
+    g_buf.ma10 = static_cast<int16_t *>(malloc(VDM_CAPTURE_MAX_SAMPLES * sizeof(int16_t)));
+    if (g_buf.iv_us == nullptr || g_buf.cls == nullptr || g_buf.ma10 == nullptr) {
+        free(g_buf.iv_us);
+        free(g_buf.cls);
+        free(g_buf.ma10);
+        g_buf = Data{};
+        return false;
+    }
+    g_data = &g_buf;
+    return true;
 }
 
 CaptureStore &captureStore()
@@ -49,14 +63,12 @@ CaptureStore &captureStore()
     return g_store;
 }
 
-void CaptureStore::captureBegin(const vdm_capture_info_t &info)
+bool CaptureStore::captureBegin(const vdm_capture_info_t &info)
 {
     Lock l;
-    if (g_data == nullptr) {
-        g_data = static_cast<Data *>(malloc(sizeof(Data)));
-    }
     g_info = info;
     g_complete = false;
+    return g_data != nullptr;
 }
 
 void CaptureStore::captureChunk(const vdm_capture_chunk_t &c)

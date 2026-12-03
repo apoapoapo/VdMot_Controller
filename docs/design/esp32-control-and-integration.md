@@ -198,12 +198,15 @@ The ESP32 keeps the last 32 runs of all valves (`GET /api/moves?ch=`).
 valve: every pulse edge with its interval and how it was counted, and the
 motor current every 10 ms. When the job is done (`EVT_CAPTURE`) the link
 task fetches the data in chunks (`GET_CAPTURE`, about 200 requests, a few
-seconds) into a buffer allocated on the first capture; the state and the
+seconds) into a buffer allocated at the start (three blocks, 38 KB); the state and the
 progress are in `/api/state` (`capture`). `GET /api/capture.csv` returns
 the last complete capture with three sections: the runs, the edges (run,
 index, time since the start of the run, interval, class, re-sync) and the
 current (run, index, time, mA). This is meant for replaying the pulse
-detection offline.
+detection offline. A failed fetch is logged and shown with a *Fetch
+again* button (`ch=fetch`); after an ESP32 restart the link task asks the
+STM32 for a finished capture (`CAPTURE` with `0xFF`, which keeps it) and
+fetches it.
 
 ### 4.4 Controller
 

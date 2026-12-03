@@ -240,13 +240,14 @@ struct TestSink : vdm::CaptureSink {
     std::vector<int16_t> ma10;
     int begins = 0;
     int ends = 0;
-    void captureBegin(const vdm_capture_info_t &i) override
+    bool captureBegin(const vdm_capture_info_t &i) override
     {
         info = i;
         iv.clear();
         cls.clear();
         ma10.clear();
         begins++;
+        return true;
     }
     void captureChunk(const vdm_capture_chunk_t &c) override
     {
@@ -298,6 +299,29 @@ static void test_capture_via_link(void)
     /* nothing is fetched twice */
     r.runMs(20000);
     TEST_ASSERT_EQUAL_INT(1, sink.begins);
+
+    /* the ESP32 restarts: it finds the finished capture and fetches it */
+    r.restartEsp();
+    TestSink sink2;
+    r.client.setCaptureSink(&sink2);
+    r.runMs(20000);
+    TEST_ASSERT_TRUE(r.m().capture_complete);
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, r.m().capture.state);
+    TEST_ASSERT_EQUAL_size_t(ci.edges, sink2.iv.size());
+    TEST_ASSERT_EQUAL_INT(0, r.m().capture_error[0]);
+
+    /* fetch again on request; a lost STM32 capture gives an error */
+    TEST_ASSERT_TRUE(r.client.captureFetch());
+    r.runMs(20000);
+    TEST_ASSERT_EQUAL_INT(2, sink2.begins);
+    TEST_ASSERT_TRUE(r.m().capture_complete);
+    r.reboot(0.3);
+    r.runMs(3000);
+    TEST_ASSERT_TRUE(r.client.captureFetch());
+    r.runMs(3000);
+    TEST_ASSERT_FALSE(r.m().capture_complete);
+    TEST_ASSERT_FALSE(r.m().capture_fetching);
+    TEST_ASSERT_TRUE(strstr(r.m().capture_error, "status") != nullptr);
 }
 
 static void test_noisy_wire(void)

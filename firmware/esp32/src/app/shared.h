@@ -31,6 +31,7 @@ enum class CommandType : uint8_t {
     FlashStm32,     /* image in LittleFS, see kStm32ImagePath */
     PauseLink,      /* value: seconds, 0 = resume */
     CaptureArm,     /* channel, VDM_CAPTURE_OFF = disarm */
+    CaptureFetch,   /* fetch the finished capture again */
 };
 
 struct Command {

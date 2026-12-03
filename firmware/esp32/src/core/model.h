@@ -100,6 +100,7 @@ struct Model {
     uint16_t capture_edges_got = 0;
     uint16_t capture_samples_got = 0;
     bool capture_complete = false;         /* the sink holds all data of `capture.seq` */
+    char capture_error[48] = {};           /* why the last fetch failed, empty if it did not */
     const MoveEntry &move(uint8_t i) const /* 0 = oldest */
     {
         return moves[(move_head + i) % kMoveLogSize];

@@ -359,6 +359,10 @@ void handleState()
         cap["got"] = m.capture_edges_got + m.capture_samples_got;
         vdm_capture_info_t si;
         cap["ready"] = m.capture_complete && captureStore().info(si) && si.seq == ci.seq;
+        cap["fetching"] = m.capture_fetching;
+        if (m.capture_error[0] != '\0') {
+            cap["error"] = m.capture_error;
+        }
     }
 
     JsonObject link = doc.createNestedObject("link");
@@ -630,7 +634,8 @@ void handleValveTest()
     reply(ok, err);
 }
 
-/* run capture: ch=<0..11> arms the next job of the channel, ch=off disarms */
+/* run capture: ch=<0..11> arms the next job of the channel, ch=off disarms,
+ * ch=fetch fetches the finished capture again */
 void handleCapture()
 {
     if (!authorized()) {
@@ -638,6 +643,10 @@ void handleCapture()
     }
     String a = server.arg("ch");
     long ch = a.toInt();
+    if (a == "fetch") {
+        reply(command(CommandType::CaptureFetch), "queue full");
+        return;
+    }
     if (a == "off") {
         ch = VDM_CAPTURE_OFF;
     } else if (!server.hasArg("ch") || ch < 0 || ch >= VDM_MAX_CHANNELS) {

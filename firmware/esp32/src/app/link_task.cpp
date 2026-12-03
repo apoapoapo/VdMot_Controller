@@ -212,6 +212,9 @@ void execute(const Command &c)
     case CommandType::CaptureArm:
         client->captureArm(c.channel);
         break;
+    case CommandType::CaptureFetch:
+        client->captureFetch();
+        break;
     }
 }
 

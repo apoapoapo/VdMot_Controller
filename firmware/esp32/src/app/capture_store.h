@@ -20,7 +20,7 @@ namespace app
 class CaptureStore : public vdm::CaptureSink
 {
   public:
-    void captureBegin(const vdm_capture_info_t &info) override;
+    bool captureBegin(const vdm_capture_info_t &info) override;
     void captureChunk(const vdm_capture_chunk_t &c) override;
     void captureEnd(const vdm_capture_info_t &info) override;
 
@@ -32,7 +32,9 @@ class CaptureStore : public vdm::CaptureSink
     uint16_t samples(uint16_t seq, uint16_t off, uint16_t n, int16_t *ma10) const;
 };
 
-void captureStoreInit();
+/* allocates the buffer (call early, before the heap is fragmented);
+ * false if there is not enough memory */
+bool captureStoreInit();
 CaptureStore &captureStore();
 
 } // namespace app
