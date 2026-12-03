@@ -293,6 +293,92 @@ static void test_holdoff_waits_for_the_average(void)
     TEST_ASSERT_EQUAL_UINT16(1, r.rejected);
 }
 
+static void test_revolution_pattern(void)
+{
+    /* six intervals per revolution of different length, as measured on a
+     * valve closing; some short edges are missing (merged with the one
+     * before) and near the end one interval splits into two edges */
+    static const uint32_t kRev[6] = {3000, 5100, 2500, 4400, 3300, 4400};
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onPulse(us);
+    uint32_t real = 1; /* the first edge counts */
+    for (int rev = 0; rev < 200; rev++) {
+        for (int i = 0; i < 6; i++) {
+            us += kRev[i];
+            real++;
+            if (rev > 10 && rev % 7 == 0 && i == 1) {
+                continue; /* edge after 5.1 ms missing */
+            }
+            if (rev >= 170 && i == 4) {
+                run->onPulse(us - 1300); /* extra edge within 3.3 ms */
+            }
+            run->onPulse(us);
+        }
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT32(real, r.pulses);
+    TEST_ASSERT_EQUAL_UINT16(27, r.inserted);
+    TEST_ASSERT_EQUAL_UINT16(30, r.rejected);
+    TEST_ASSERT_EQUAL_UINT16(0, r.resync);
+    TEST_ASSERT_TRUE(r.pattern_edges > 1000);
+}
+
+static void test_load_profile(void)
+{
+    /* closing from the open end: little current while the spindle runs
+     * free, the running current, then a rise until the endstop */
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    uint32_t ms = 0;
+    uint32_t pulses_at_settle = 0;
+    uint32_t pulses_at_rise = 0;
+    uint32_t n = 0;
+    while (!run->done() && ms < 20000) {
+        ms++;
+        int16_t ma10;
+        if (ms < 800) {
+            ma10 = 150;
+        } else if (ms < 6000) {
+            ma10 = 220;
+        } else {
+            ma10 = static_cast<int16_t>(220 + (ms - 6000) / 10); /* +1 mA per 100 ms */
+        }
+        if (ms == 900) {
+            pulses_at_settle = n;
+        }
+        if (ms == 6100) {
+            pulses_at_rise = n;
+        }
+        if (ms % 4 == 0) {
+            run->onPulse(us = ms * 1000u);
+            n++;
+        }
+        run->onSample(ma10);
+    }
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL(RunOutcome::Endstop, r.outcome);
+    TEST_ASSERT_UINT16_WITHIN(3, 220, r.plateau_ma10);
+    /* 100 ms blocks: within one block (25 pulses) */
+    TEST_ASSERT_UINT32_WITHIN(25, pulses_at_settle, r.settle_pulses);
+    TEST_ASSERT_UINT32_WITHIN(30, r.pulses - pulses_at_rise, r.tail_pulses);
+}
+
+static void test_load_profile_short_run(void)
+{
+    TEST_ASSERT_TRUE(run->start(params(50)));
+    feed(400, 200, 4);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT16(MotorRun::kNone, r.plateau_ma10);
+    TEST_ASSERT_EQUAL_UINT16(MotorRun::kNone, r.settle_pulses);
+    TEST_ASSERT_EQUAL_UINT16(MotorRun::kNone, r.tail_pulses);
+}
+
 static void test_endstop_relative_threshold(void)
 {
     TEST_ASSERT_TRUE(run->start(params()));
@@ -462,6 +548,9 @@ int main(void)
     RUN_TEST(test_resync_after_slow_start);
     RUN_TEST(test_resync_after_fast_start);
     RUN_TEST(test_missed_pulse_pattern);
+    RUN_TEST(test_revolution_pattern);
+    RUN_TEST(test_load_profile);
+    RUN_TEST(test_load_profile_short_run);
     RUN_TEST(test_endstop_relative_threshold);
     RUN_TEST(test_endstop_negative_current);
     RUN_TEST(test_inrush_is_blanked);

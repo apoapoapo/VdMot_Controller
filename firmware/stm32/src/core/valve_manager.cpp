@@ -489,6 +489,10 @@ void ValveManager::pushMoveEvent(const RunResult &r)
     e.rejected = r.rejected;
     e.inserted = r.inserted;
     e.resync = r.resync;
+    e.pattern_edges = r.pattern_edges;
+    e.plateau_ma10 = r.plateau_ma10;
+    e.settle_pulses = r.settle_pulses;
+    e.tail_pulses = r.tail_pulses;
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         e.iv_hist[i] = r.iv_hist[i];
     }

@@ -531,7 +531,7 @@ void handleMoves()
     uint32_t now = millis();
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json", "");
-    char buf[448];
+    char buf[512];
     int n = snprintf(buf, sizeof(buf), "{\"seq\":%lu,\"moves\":[",
                      static_cast<unsigned long>(g_model.move_seq));
     server.sendContent(buf, n);
@@ -548,7 +548,8 @@ void handleMoves()
             "\"from\":%u,\"to\":%u,\"target\":%u,\"target_pulses\":%lu,"
             "\"pulses\":%lu,\"coast\":%u,\"ms\":%lu,\"mean_ma10\":%u,"
             "\"peak_ma10\":%u,\"iv_min\":%u,\"iv_mean\":%u,\"iv_max\":%u,"
-            "\"iv_short\":%u,\"iv_long\":%u,\"rejected\":%u,\"inserted\":%u,\"resync\":%u,\"hist\":"
+            "\"iv_short\":%u,\"iv_long\":%u,\"rejected\":%u,\"inserted\":%u,\"resync\":%u,"
+            "\"pattern\":%u,\"plateau_ma10\":%u,\"settle\":%u,\"tail\":%u,\"hist\":"
             "[%u,%u,%u,%u,%"
             "u,%u,%u,%u,%u,%"
             "u,%u]}",
@@ -557,8 +558,9 @@ void handleMoves()
             static_cast<unsigned long>(m.pulses), m.coast_pulses,
             static_cast<unsigned long>(m.duration_ms), m.mean_ma10, m.peak_ma10, m.iv_min_10us,
             m.iv_mean_10us, m.iv_max_10us, m.iv_short, m.iv_long, m.rejected, m.inserted, m.resync,
-            m.iv_hist[0], m.iv_hist[1], m.iv_hist[2], m.iv_hist[3], m.iv_hist[4], m.iv_hist[5],
-            m.iv_hist[6], m.iv_hist[7], m.iv_hist[8], m.iv_hist[9], m.iv_hist[10]);
+            m.pattern_edges, m.plateau_ma10, m.settle_pulses, m.tail_pulses, m.iv_hist[0],
+            m.iv_hist[1], m.iv_hist[2], m.iv_hist[3], m.iv_hist[4], m.iv_hist[5], m.iv_hist[6],
+            m.iv_hist[7], m.iv_hist[8], m.iv_hist[9], m.iv_hist[10]);
         if (n > 0 && n < static_cast<int>(sizeof(buf))) {
             server.sendContent(buf, n);
             first = false;

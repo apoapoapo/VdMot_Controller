@@ -497,13 +497,14 @@ const JOBS=['move','reference','calibration','detection'],ENDS=['target','endsto
 let vtSeq=-1,vtMovesCh=-1;
 /* classes of the interval / running average, see EVT_MOVE */
 const HIST=['<0.25','0.25–0.5','0.5–0.75','0.75–0.88','0.88–1.13','1.13–1.25','1.25–1.5','1.5–1.75','1.75–2.25','2.25–2.75','>2.75'];
+const loadTxt=m=>{const N=65535;if(m.plateau_ma10===undefined||m.plateau_ma10===N)return'';return`<br>load: running ${(m.plateau_ma10/10).toFixed(1)} mA${m.settle!==N?` · reached after ${m.settle} pulses`:''}${m.tail!==N?` · rising for the last ${m.tail} pulses`:''}`};
 const histTxt=h=>{if(!h)return'';const t=h.reduce((a,b)=>a+b,0);if(!t)return'';const o=h.map((n,i)=>i!==4&&n?HIST[i]+': '+n:'').filter(x=>x);
 return `<br>interval / typical: ${Math.round(h[4]*100/t)} % within 0.88–1.13`+(o.length?' · '+o.join(' · '):'')};
 async function loadMoves(ch){const r=await fetch('/api/moves?ch='+ch).catch(()=>null);if(!r||!r.ok||ch!==vtMovesCh)return;const j=await r.json();
 const ms=v=>(v/100).toFixed(1);
 $('vtmoves').innerHTML=j.moves.slice(0,12).map(m=>`<div class=mv><b>${new Date(Date.now()-m.age_s*1000).toLocaleTimeString()} ${m.open?'▲ open':'▼ close'}</b> ${JOBS[m.job]||m.job} · <b>${pct(m.from)} → ${pct(m.to)} %</b>${m.job===0?` (target ${pct(m.target)})`:''}
 <br>pulses <b>${m.pulses}</b> + ${m.coast}${m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA
-<br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span>${m.rejected?` (${m.rejected} ignored)`:''} · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span>${m.inserted?` (${m.inserted} added)`:''}${m.resync?` · <span class="warn">re-synced ${m.resync}×</span>`:''} · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span>${histTxt(m.hist)}</div>`).join('')||'No runs yet'}
+<br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span>${m.rejected?` (${m.rejected} ignored)`:''} · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span>${m.inserted?` (${m.inserted} added)`:''}${m.resync?` · <span class="warn">re-synced ${m.resync}×</span>`:''}${m.pattern?` · pattern ${m.pattern}`:''} · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span>${histTxt(m.hist)}${loadTxt(m)}</div>`).join('')||'No runs yet'}
 function loop(){refresh().finally(()=>setTimeout(loop,vtCh>=0?800:2000))}
 loadCfg().then(loop);
 </script></body></html>)HTML";

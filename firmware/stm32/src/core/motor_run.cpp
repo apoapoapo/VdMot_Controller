@@ -77,6 +77,15 @@ bool MotorRun::start(const RunParams &params)
     for (uint16_t &h : iv_hist_) {
         h = 0;
     }
+    patternUnlock();
+    pat_edges_ = 0;
+    blk_sum_ = 0;
+    blk_n_ = 0;
+    blk_start_pulses_ = 0;
+    plateau_ = kNone;
+    st_n_ = 0;
+    en_head_ = 0;
+    en_n_ = 0;
 
     releaseFence();
     phase_ = kRunning;
@@ -146,6 +155,8 @@ RunResult MotorRun::result() const
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         r.iv_hist[i] = iv_hist_[i];
     }
+    r.pattern_edges = pat_edges_;
+    loadProfile(r);
     return r;
 }
 
@@ -268,6 +279,11 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
     edge_seen_ = true;
     last_edge_us_ = now_us;
     uint16_t resync_before = resync_;
+    if (pulses_ > 0 && timed && driven && pat_lock_) {
+        if (patternEdge(now_us, raw, resync_before)) {
+            return;
+        }
+    }
     if (pulses_ > 0) {
         uint32_t iv = now_us - last_us_;
         uint32_t avg = iv_avg_x8_ / 8u;
@@ -320,6 +336,9 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         }
         if (driven && ++iv_seen_ > kIvSkip) {
             intervalStats(iv);
+            if (timed) {
+                patternLearn(iv, extra);
+            }
         }
         countPulse(now_us, driven, p, extra);
         if (checked && driven) {
@@ -334,6 +353,211 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
     }
     countPulse(now_us, driven, p, 0u);
     captureEdge(raw, driven ? VDM_EDGE_COUNTED : VDM_EDGE_COAST, resync_before);
+}
+
+void MotorRun::patternUnlock()
+{
+    pat_lock_ = false;
+    pat_pos_ = 0;
+    pat_hist_n_ = 0;
+    pat_win_edges_ = 0;
+    pat_win_glitch_ = 0;
+    pat_win_double_ = 0;
+}
+
+void MotorRun::patternLearn(uint32_t iv, uint32_t extra)
+{
+    /* learned from clean intervals only: a missed pulse or an ignored edge
+     * may as well mean that the typical interval is wrong (start-up) */
+    if (extra != 0u || win_rej_ != 0u) {
+        pat_hist_n_ = 0;
+        return;
+    }
+    if (pat_hist_n_ == 2 * kPatternEdges) {
+        for (uint8_t i = 1; i < 2 * kPatternEdges; i++) {
+            pat_hist_[i - 1] = pat_hist_[i];
+        }
+        pat_hist_n_--;
+    }
+    pat_hist_[pat_hist_n_++] = iv;
+    if (pat_hist_n_ < 2 * kPatternEdges) {
+        return;
+    }
+    for (uint8_t i = 0; i < kPatternEdges; i++) {
+        uint32_t a = pat_hist_[kPatternEdges + i];
+        uint32_t b = pat_hist_[i];
+        uint32_t d = a > b ? a - b : b - a;
+        if (d * 10u >= a) {
+            return;
+        }
+    }
+    for (uint8_t i = 0; i < kPatternEdges; i++) {
+        pat_ref_[i] = pat_hist_[kPatternEdges + i];
+    }
+    pat_lock_ = true;
+    pat_pos_ = 0;
+    pat_win_edges_ = 0;
+    pat_win_glitch_ = 0;
+    pat_win_double_ = 0;
+}
+
+bool MotorRun::patternEdge(uint32_t now_us, uint32_t raw, uint16_t resync_before)
+{
+    if (pat_win_edges_ == 0) {
+        pat_win_start_us_ = last_edge_us_ - raw;
+    }
+    uint32_t iv = now_us - last_us_;
+    uint8_t p1 = static_cast<uint8_t>((pat_pos_ + 1u) % kPatternEdges);
+    uint32_t e = pat_ref_[pat_pos_];
+    uint32_t e2 = e + pat_ref_[p1];
+    pat_win_edges_++;
+    if (iv * 100u < e * 65u) {
+        /* far too early for the next edge: an extra edge within one
+         * commutation (seen under load near the endstop) */
+        if (rejected_ < 0xFFFFu) {
+            rejected_++;
+        }
+        iv_short_++;
+        histogram(iv, iv_avg_x8_ / 8u);
+        pat_win_glitch_++;
+        patternWindow();
+        if (!pat_lock_) {
+            /* unlocked by this edge: the glitches were pulses after all,
+             * this one included; countPulse() adds it */
+            pulses_ = pulses_ - 1u;
+            countPulse(now_us, true, kRunning, 0u);
+            captureEdge(raw, VDM_EDGE_COUNTED, resync_before);
+            return true;
+        }
+        captureEdge(raw, VDM_EDGE_IGNORED, resync_before);
+        return true;
+    }
+    uint32_t d1 = iv > e ? iv - e : e - iv;
+    uint32_t d2 = iv > e2 ? iv - e2 : e2 - iv;
+    uint32_t extra = 0;
+    if (d2 < d1) {
+        /* one edge missing: the interval spans two of the pattern */
+        extra = 1;
+        pat_ref_[pat_pos_] = static_cast<uint32_t>(static_cast<uint64_t>(e) * iv / e2);
+        pat_ref_[p1] = static_cast<uint32_t>(static_cast<uint64_t>(pat_ref_[p1]) * iv / e2);
+        pat_pos_ = static_cast<uint8_t>((pat_pos_ + 2u) % kPatternEdges);
+        if (inserted_ < 0xFFFFu) {
+            inserted_++;
+        }
+        pat_win_double_++;
+    } else {
+        pat_ref_[pat_pos_] = iv;
+        pat_pos_ = p1;
+    }
+    if (++iv_seen_ > kIvSkip) {
+        intervalStats(iv);
+    }
+    countPulse(now_us, true, kRunning, extra);
+    if (pat_edges_ < 0xFFFFu) {
+        pat_edges_++;
+    }
+    patternWindow();
+    captureEdge(raw, extra != 0u ? VDM_EDGE_ADDED : VDM_EDGE_COUNTED, resync_before);
+    return true;
+}
+
+void MotorRun::patternWindow()
+{
+    if (pat_win_edges_ < kResyncWindow) {
+        return;
+    }
+    /* mean of all edges of the window */
+    uint32_t span = last_edge_us_ - pat_win_start_us_;
+    if (pat_win_glitch_ * 2u >= kResyncWindow) {
+        /* half the edges "too early": the speed rose (pattern learned
+         * during a slow start); they were pulses */
+        pulses_ = pulses_ + pat_win_glitch_;
+        rejected_ = static_cast<uint16_t>(rejected_ - pat_win_glitch_);
+        iv_avg_x8_ = span / pat_win_edges_ * 8u;
+        if (resync_ < 0xFFFFu) {
+            resync_++;
+        }
+        patternUnlock();
+        return;
+    }
+    if (pat_win_double_ * 2u > kResyncWindow) {
+        /* most intervals twice as long: the speed fell, no pulse was missed */
+        uint32_t n = pulses_;
+        pulses_ = n > pat_win_double_ ? n - pat_win_double_ : 0u;
+        inserted_ = static_cast<uint16_t>(inserted_ - pat_win_double_);
+        iv_avg_x8_ = span / pat_win_edges_ * 8u;
+        if (resync_ < 0xFFFFu) {
+            resync_++;
+        }
+        patternUnlock();
+        return;
+    }
+    pat_win_edges_ = 0;
+    pat_win_glitch_ = 0;
+    pat_win_double_ = 0;
+}
+
+void MotorRun::loadBlock(uint16_t filt)
+{
+    if (blk_n_ == 0) {
+        uint32_t n = pulses_;
+        blk_start_pulses_ = n > 0xFFFEu ? 0xFFFEu : static_cast<uint16_t>(n);
+    }
+    blk_sum_ += filt;
+    if (++blk_n_ < kBlockMs) {
+        return;
+    }
+    uint16_t m = static_cast<uint16_t>(blk_sum_ / kBlockMs);
+    blk_sum_ = 0;
+    blk_n_ = 0;
+    if (elapsed_ms_ > static_cast<uint32_t>(params_.inrush_blank_ms) + kPlateauAfterMs &&
+        m < plateau_) {
+        plateau_ = m;
+    }
+    if (st_n_ < kStartBlocks) {
+        st_ma_[st_n_] = m;
+        st_p_[st_n_] = blk_start_pulses_;
+        st_n_++;
+    }
+    en_ma_[en_head_] = m;
+    en_p_[en_head_] = blk_start_pulses_;
+    en_head_ = static_cast<uint8_t>((en_head_ + 1u) % kEndBlocks);
+    if (en_n_ < kEndBlocks) {
+        en_n_++;
+    }
+}
+
+void MotorRun::loadProfile(RunResult &r) const
+{
+    r.plateau_ma10 = plateau_;
+    r.settle_pulses = kNone;
+    r.tail_pulses = kNone;
+    if (plateau_ == kNone) {
+        return;
+    }
+    uint32_t tol = static_cast<uint32_t>(plateau_) * kPlateauPct / 100u;
+    if (tol < 2u) {
+        tol = 2u; /* 0.2 mA */
+    }
+    uint32_t lo = plateau_ > tol ? plateau_ - tol : 0u;
+    uint32_t hi = plateau_ + tol;
+    for (uint8_t i = 0; i < st_n_; i++) {
+        if (st_ma_[i] >= lo && st_ma_[i] <= hi) {
+            r.settle_pulses = st_p_[i];
+            break;
+        }
+    }
+    /* newest block first; the end of a block is the start of the next */
+    uint32_t end_pulses = pulses_;
+    for (uint8_t k = 0; k < en_n_; k++) {
+        uint8_t i = static_cast<uint8_t>((en_head_ + kEndBlocks - 1u - k) % kEndBlocks);
+        if (en_ma_[i] <= hi) {
+            uint32_t t = r.pulses > end_pulses ? r.pulses - end_pulses : 0u;
+            r.tail_pulses = t > 0xFFFEu ? 0xFFFEu : static_cast<uint16_t>(t);
+            break;
+        }
+        end_pulses = en_p_[i];
+    }
 }
 
 void MotorRun::captureEdge(uint32_t iv, uint8_t cls, uint16_t resync_before)
@@ -419,6 +643,7 @@ void MotorRun::onSample(int16_t current_ma10)
     }
 
     if (elapsed_ms_ > params_.inrush_blank_ms) {
+        loadBlock(filt);
         sum_abs_ += filt;
         sum_cnt_++;
         if (filt > peak_) {

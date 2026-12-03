@@ -917,6 +917,10 @@ bool vdm_enc_evt_move(const vdm_evt_move_t *in, uint8_t *out, size_t cap, size_t
     w_u16(&w, in->rejected);
     w_u16(&w, in->inserted);
     w_u16(&w, in->resync);
+    w_u16(&w, in->pattern_edges);
+    w_u16(&w, in->plateau_ma10);
+    w_u16(&w, in->settle_pulses);
+    w_u16(&w, in->tail_pulses);
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         w_u16(&w, in->iv_hist[i]);
     }
@@ -950,6 +954,10 @@ vdm_status_t vdm_dec_evt_move(const uint8_t *p, size_t len, vdm_evt_move_t *out)
     out->rejected = r_u16(&r);
     out->inserted = r_u16(&r);
     out->resync = r_u16(&r);
+    out->pattern_edges = r_u16(&r);
+    out->plateau_ma10 = r_u16(&r);
+    out->settle_pulses = r_u16(&r);
+    out->tail_pulses = r_u16(&r);
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         out->iv_hist[i] = r_u16(&r);
     }

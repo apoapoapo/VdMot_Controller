@@ -358,6 +358,8 @@ typedef struct {
  * intervals are measured while the motor is driven, without the first two
  * (start-up); "short" and "long" are intervals below 1/2 and above 1.6
  * times the running average (extra and missed pulses). */
+#define VDM_MOVE_NONE 0xFFFFu
+
 typedef struct {
     uint8_t channel;
     uint8_t job;            /* vdm_job_t */
@@ -377,9 +379,15 @@ typedef struct {
     uint16_t iv_max_10us;
     uint16_t iv_short;
     uint16_t iv_long;
-    uint16_t rejected; /* edges ignored by the pulse holdoff */
-    uint16_t inserted; /* missed pulses added (about twice the typical interval) */
-    uint16_t resync;   /* typical interval learned again (it was off by ~2x) */
+    uint16_t rejected;      /* edges ignored by the pulse holdoff */
+    uint16_t inserted;      /* missed pulses added (about twice the typical interval) */
+    uint16_t resync;        /* typical interval learned again (it was off by ~2x) */
+    uint16_t pattern_edges; /* edges checked against the revolution pattern */
+    /* load profile from 100 ms means of |I| after the inrush blanking;
+     * VDM_MOVE_NONE if the run was too short */
+    uint16_t plateau_ma10;  /* running current: lowest mean from 1 s on */
+    uint16_t settle_pulses; /* pulses from the start until |I| is within 5 % of it */
+    uint16_t tail_pulses;   /* pulses from the last mean within 5 % to the end */
     /* intervals relative to the typical interval, in the classes
      * < .25, < .5, < .75, < .875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25,
      * < 2.75, >= 2.75 */

@@ -522,6 +522,10 @@ static void test_events(void)
                         .rejected = 4,
                         .inserted = 5,
                         .resync = 2,
+                        .pattern_edges = 600,
+                        .plateau_ma10 = 223,
+                        .settle_pulses = 147,
+                        .tail_pulses = VDM_MOVE_NONE,
                         .iv_hist = {0, 1, 2, 30, 600, 12, 3, 2, 1, 0, 1}},
                    m2;
     TEST_ASSERT_TRUE(vdm_enc_evt_move(&m, buf, sizeof(buf), &n));

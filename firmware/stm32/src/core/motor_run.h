@@ -70,6 +70,13 @@ struct RunResult {
     uint16_t rejected;                    /* edges ignored by the holdoff, not in `pulses` */
     uint16_t inserted; /* missed pulses added (interval about twice the typical one) */
     uint16_t resync;   /* typical interval re-learned (it was off by a factor of ~2) */
+    /* edges judged against the revolution pattern (0: it never locked) */
+    uint16_t pattern_edges;
+    /* load profile from 100 ms means of the filtered current, see
+     * MotorRun::kBlockMs; kNone if the run was too short */
+    uint16_t plateau_ma10;  /* running current: lowest mean from 1 s after the blanking */
+    uint16_t settle_pulses; /* pulses from the start until the current is on the plateau */
+    uint16_t tail_pulses;   /* pulses from the last mean on the plateau to the end */
 };
 
 class MotorRun
@@ -94,6 +101,20 @@ class MotorRun
      * ignored, or more than half of the intervals are long, the typical
      * interval is wrong and is learned again from those intervals */
     static constexpr uint8_t kResyncWindow = 16;
+    /* the commutation edges repeat with the revolution of the motor: six
+     * intervals of different length (e.g. 3.1/5.2/2.5/4.4/3.3/4.4 ms). Once
+     * two revolutions in a row match (each interval within 10 %), every
+     * edge is checked against the same edge of the revolution before. */
+    static constexpr uint8_t kPatternEdges = 6;
+    /* load profile: means over blocks of kBlockMs; the first kStartBlocks
+     * and the last kEndBlocks are kept */
+    static constexpr uint16_t kBlockMs = 100;
+    static constexpr uint8_t kStartBlocks = 30;
+    static constexpr uint8_t kEndBlocks = 40;
+    static constexpr uint16_t kPlateauAfterMs = 1000;
+    /* "on the plateau": within this many percent of it */
+    static constexpr uint8_t kPlateauPct = 5;
+    static constexpr uint16_t kNone = 0xFFFFu;
 
     explicit MotorRun(MotorPort &port) : port_(port) {}
 
@@ -147,6 +168,12 @@ class MotorRun
     void countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t extra);
     void captureEdge(uint32_t iv, uint8_t cls, uint16_t resync_before);
     void setThreshold(uint16_t ref_ma10);
+    bool patternEdge(uint32_t now_us, uint32_t raw, uint16_t resync_before);
+    void patternLearn(uint32_t iv, uint32_t extra);
+    void patternWindow();
+    void patternUnlock();
+    void loadBlock(uint16_t filt);
+    void loadProfile(RunResult &r) const;
 
     MotorPort &port_;
     RunParams params_{};
@@ -200,6 +227,29 @@ class MotorRun
     uint8_t win_ins_ = 0;  /* pulses added */
     uint32_t win_rej_sum_ = 0;
     uint32_t win_long_sum_ = 0;
+    /* revolution pattern */
+    bool pat_lock_ = false;
+    uint8_t pat_pos_ = 0;
+    uint8_t pat_hist_n_ = 0;
+    uint32_t pat_ref_[kPatternEdges] = {};      /* expected intervals */
+    uint32_t pat_hist_[2 * kPatternEdges] = {}; /* last intervals, for locking */
+    uint16_t pat_edges_ = 0;
+    uint8_t pat_win_edges_ = 0;
+    uint8_t pat_win_glitch_ = 0;
+    uint8_t pat_win_double_ = 0;
+    uint32_t pat_win_start_us_ = 0;
+    /* load profile */
+    uint32_t blk_sum_ = 0;
+    uint16_t blk_n_ = 0;
+    uint16_t blk_start_pulses_ = 0;
+    uint16_t plateau_ = kNone;
+    uint8_t st_n_ = 0;
+    uint16_t st_ma_[kStartBlocks] = {};
+    uint16_t st_p_[kStartBlocks] = {}; /* pulses at the start of the block */
+    uint8_t en_head_ = 0;
+    uint8_t en_n_ = 0;
+    uint16_t en_ma_[kEndBlocks] = {};
+    uint16_t en_p_[kEndBlocks] = {};
 };
 
 } // namespace vdm
