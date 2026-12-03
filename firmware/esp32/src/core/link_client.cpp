@@ -27,11 +27,21 @@ bool LinkClient::enqueue(uint8_t msg, const uint8_t *payload, size_t len)
     }
     Request &r = queue_[(q_head_ + q_count_) % kQueueSize];
     r.msg = msg;
+    r.raw_id = 0;
     r.len = static_cast<uint8_t>(len);
     if (len > 0) {
         memcpy(r.payload, payload, len);
     }
     q_count_++;
+    return true;
+}
+
+bool LinkClient::rawRequest(uint16_t id, uint8_t msg, const uint8_t *payload, size_t len)
+{
+    if (id == 0 || msg >= VDM_EVT_BOOT || !enqueue(msg, payload, len)) {
+        return false;
+    }
+    queue_[(q_head_ + q_count_ - 1u) % kQueueSize].raw_id = id;
     return true;
 }
 
@@ -396,6 +406,11 @@ void LinkClient::tick(uint32_t now_ms)
         } else {
             pending_ = false;
             model_.stats.timeouts++;
+            if (cur_.raw_id != 0) {
+                model_.raw.id = cur_.raw_id;
+                model_.raw.answered = false;
+                model_.raw.len = 0;
+            }
             if (cur_.msg == VDM_MSG_SET_TARGETS) {
                 desired_dirty_ |= targets_in_flight_;
             }
@@ -437,6 +452,12 @@ void LinkClient::onFrame(const vdm_frame_t &f, uint32_t now_ms)
     if (f.kind == VDM_KIND_RESPONSE) {
         if (pending_ && f.seq == cur_seq_ && f.msg == cur_.msg) {
             pending_ = false;
+            if (cur_.raw_id != 0) {
+                model_.raw.id = cur_.raw_id;
+                model_.raw.answered = true;
+                model_.raw.len = static_cast<uint8_t>(f.len);
+                memcpy(model_.raw.payload, f.payload, f.len);
+            }
             onResponse(f, now_ms);
         }
     } else if (f.kind == VDM_KIND_EVENT) {

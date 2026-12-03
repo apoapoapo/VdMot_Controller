@@ -15,6 +15,7 @@
 #include "app/control.h"
 #include "app/mqtt.h"
 #include "app/network.h"
+#include "app/ota_guard.h"
 #include "app/settings.h"
 #include "app/shared.h"
 #include "app/web_page.h"
@@ -314,6 +315,7 @@ void handleState()
     esp["heap_size"] = ESP.getHeapSize();
     esp["heap_min"] = ESP.getMinFreeHeap();
     esp["heap_block"] = ESP.getMaxAllocHeap();
+    esp["trial_s"] = otaGuardTrialLeft();
     esp_app_desc_t prev;
     if (otherApp(&prev) != nullptr) {
         JsonObject o = esp.createNestedObject("previous");
@@ -473,6 +475,7 @@ void handleState()
                static_cast<unsigned>(cap));
     }
     sendJson(doc);
+    otaGuardHealthy(); /* a client got the full state: an update on trial works */
 }
 
 /* the logs of both controllers, entry by entry (chunked), without a large
@@ -1220,6 +1223,7 @@ void handleEspUploadDone()
 {
     reply(g_upload_ok, g_upload_error.length() ? g_upload_error : String("update failed"));
     if (g_upload_ok) {
+        otaGuardArm();
         espLog(VDM_LOG_INFO, "ESP32 update written, restarting");
     } else {
         espLog(VDM_LOG_ERROR, "ESP32 update failed: %s", g_upload_error.c_str());
@@ -1227,6 +1231,110 @@ void handleEspUploadDone()
     if (g_upload_ok) {
         g_reboot_at = millis() + 1000;
     }
+}
+
+/* debug: any request to the STM32. msg=<id> (decimal or 0x..),
+ * payload=<hex> (optional, at most 40 bytes). Waits up to 1.5 s for the
+ * answer; the main loop is blocked meanwhile. The answer is processed by
+ * the link client like a normal one as well. */
+void handleDebugStm32()
+{
+    if (!authorized()) {
+        return;
+    }
+    char *end = nullptr;
+    String ms = server.arg("msg");
+    long msg = strtol(ms.c_str(), &end, 0);
+    if (ms.length() == 0 || *end != '\0' || msg < 1 || msg >= VDM_EVT_BOOT) {
+        reply(false, "msg 1..0x7F required");
+        return;
+    }
+    Command c{};
+    c.type = CommandType::RawRequest;
+    c.channel = static_cast<uint8_t>(msg);
+    String hex = server.arg("payload");
+    uint8_t nib = 0;
+    bool half = false;
+    for (size_t i = 0; i < hex.length(); i++) {
+        char ch = hex[i];
+        if (ch == ' ' || ch == ':' || ch == '-') {
+            continue;
+        }
+        int v = isdigit(static_cast<unsigned char>(ch)) ? ch - '0'
+                : (ch >= 'a' && ch <= 'f')              ? ch - 'a' + 10
+                : (ch >= 'A' && ch <= 'F')              ? ch - 'A' + 10
+                                                        : -1;
+        if (v < 0 || (!half && c.raw_len == sizeof(c.raw))) {
+            reply(false, "payload: hex bytes, at most 40");
+            return;
+        }
+        if (half) {
+            c.raw[c.raw_len++] = static_cast<uint8_t>(nib << 4 | v);
+        } else {
+            nib = static_cast<uint8_t>(v);
+        }
+        half = !half;
+    }
+    if (half) {
+        reply(false, "payload: odd number of hex digits");
+        return;
+    }
+    static uint16_t next_id = 0;
+    next_id = static_cast<uint16_t>(next_id + 1u == 0 ? 1u : next_id + 1u);
+    c.value = next_id;
+    if (!sendCommand(c)) {
+        reply(false, "queue full");
+        return;
+    }
+    char err[8];
+    uint32_t start = millis();
+    bool done = false;
+    while (millis() - start < 1500) {
+        delay(10);
+        readModel(g_model, err, sizeof(err));
+        if (g_model.raw.id == next_id) {
+            done = true;
+            break;
+        }
+    }
+    StaticJsonDocument<1024> doc;
+    doc["msg"] = msg;
+    if (!done || !g_model.raw.answered) {
+        doc["ok"] = false;
+        doc["error"] = done ? "no answer after all retries" : "no answer within 1.5 s";
+        sendJson(doc);
+        return;
+    }
+    const vdm::RawResponse &rr = g_model.raw;
+    static const char *const kStatus[] = {"ok",           "unknown message", "bad length",
+                                          "out of range", "invalid channel", "busy",
+                                          "wrong state",  "storage error",   "not ready"};
+    char buf[2 * VDM_PAYLOAD_MAX + 1];
+    for (uint8_t i = 0; i < rr.len; i++) {
+        snprintf(buf + 2 * i, 3, "%02x", rr.payload[i]);
+    }
+    buf[2 * rr.len] = '\0';
+    uint8_t st = rr.len > 0 ? rr.payload[0] : 0xFF;
+    doc["ok"] = true;
+    doc["status"] = st;
+    doc["status_name"] = st < sizeof(kStatus) / sizeof(kStatus[0]) ? kStatus[st]
+                         : st == VDM_ERR_INTERNAL                  ? "internal error"
+                                                                   : "?";
+    doc["response"] = buf; /* [status] [detail]? [body]? */
+    sendJson(doc);
+}
+
+/* no authentication: used by the update self-test (app/ota_guard); also
+ * checks that the heap still has a block for the state document */
+void handleHealth()
+{
+    void *p = malloc(16384);
+    if (p == nullptr) {
+        server.send(503, "text/plain", "low memory");
+        return;
+    }
+    free(p);
+    server.send(200, "text/plain", "ok");
 }
 
 /* the other OTA slot: after an update it still holds the previous firmware */
@@ -1310,6 +1418,8 @@ void webBegin()
     server.on("/api/esp/firmware", HTTP_POST, handleEspUploadDone, handleEspUploadData);
     server.on("/api/reboot", HTTP_POST, handleReboot);
     server.on("/api/esp/rollback", HTTP_POST, handleRollback);
+    server.on("/api/health", HTTP_GET, handleHealth);
+    server.on("/api/debug/stm32", HTTP_POST, handleDebugStm32);
     server.onNotFound([] { server.send(404, "text/plain", "not found"); });
     server.begin();
 }

@@ -172,6 +172,10 @@ What to check and report:
 
 ## 8. Going back to the legacy firmware
 
+A v2 ESP32 update that does not work (no network, web server not
+reachable, restart loop) goes back to the previous firmware on its own
+after at most 10 minutes; the log then says why.
+
 1. v2 page → **Start previous ESP32 firmware**: the ESP32 restarts with
    the firmware still stored in its other OTA slot (the legacy 1.4.x).
 2. Legacy web interface → STM32 update → upload the legacy STM32 binary.

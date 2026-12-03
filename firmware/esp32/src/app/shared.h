@@ -32,6 +32,7 @@ enum class CommandType : uint8_t {
     PauseLink,      /* value: seconds, 0 = resume */
     CaptureArm,     /* channel, VDM_CAPTURE_OFF = disarm */
     CaptureFetch,   /* fetch the finished capture again */
+    RawRequest,     /* debug: channel = message id, raw[raw_len], value = id */
 };
 
 struct Command {
@@ -42,6 +43,8 @@ struct Command {
     uint16_t targets[VDM_MAX_CHANNELS];
     vdm_system_config_t sys;
     vdm_motor_params_t motor;
+    uint8_t raw_len;
+    uint8_t raw[40];
 };
 
 struct UpdateStatus {

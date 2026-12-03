@@ -215,6 +215,9 @@ void execute(const Command &c)
     case CommandType::CaptureFetch:
         client->captureFetch();
         break;
+    case CommandType::RawRequest:
+        client->rawRequest(c.value, c.channel, c.raw, c.raw_len);
+        break;
     }
 }
 

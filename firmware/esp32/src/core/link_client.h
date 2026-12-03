@@ -75,6 +75,9 @@ class LinkClient
     bool setSystemConfig(const vdm_system_config_t &c);
     bool setMotorParams(const vdm_motor_params_t &m);
     bool resetStm32();
+    /* debug: sends any request; the answer goes to model().raw with `id`
+     * (also processed like the normal answer) */
+    bool rawRequest(uint16_t id, uint8_t msg, const uint8_t *payload, size_t len);
     /* records the next job of `channel` on the STM32, VDM_CAPTURE_OFF
      * disarms; once it is done the data is fetched into the sink */
     bool captureArm(uint8_t channel);
@@ -106,10 +109,15 @@ class LinkClient
     }
 
   private:
+  public:
+    static constexpr size_t kRequestMax = 40;
+
+  private:
     struct Request {
         uint8_t msg;
         uint8_t len;
-        uint8_t payload[40];
+        uint16_t raw_id; /* debug request, 0: normal */
+        uint8_t payload[kRequestMax];
     };
 
     bool enqueue(uint8_t msg, const uint8_t *payload, size_t len);

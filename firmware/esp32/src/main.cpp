@@ -17,6 +17,7 @@
 #include "app/link_task.h"
 #include "app/mqtt.h"
 #include "app/network.h"
+#include "app/ota_guard.h"
 #include "app/settings.h"
 #include "app/shared.h"
 #include "app/web.h"
@@ -25,6 +26,7 @@ void setup()
 {
     Serial.begin(115200);
     Serial.println("VdMot Controller v2");
+    app::otaGuardBoot(); /* first: a firmware on trial that keeps crashing falls back */
 
     esp_task_wdt_init(15, true);
     esp_task_wdt_add(nullptr);
@@ -45,6 +47,7 @@ void setup()
                    r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
         app::espLog(bad ? VDM_LOG_WARN : VDM_LOG_INFO, "ESP32 started (reset: %s)", why);
     }
+    app::otaGuardReport();
     app::settingsBegin();
     app::controlBegin();
     app::mqttBegin();
@@ -60,6 +63,7 @@ void loop()
     app::controlLoop();
     app::mqttLoop();
     app::settingsLoop();
+    app::otaGuardLoop();
     esp_task_wdt_reset();
     delay(2);
 }

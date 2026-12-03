@@ -451,6 +451,31 @@ New sections in the existing style; the full redesign follows in phase 4:
 - network, MQTT, device, syslog,
 - configuration export/import.
 
+### 9.1 Updates on trial
+
+An ESP32 firmware uploaded through the web page runs on trial
+(`app/ota_guard`). It counts as working once a client got the full
+`/api/state`, or once the ESP32 reached its own web server over the
+loopback interface (`GET /api/health`, no login; answers 200 only if a
+16 KB block of heap is free). The self-test starts when the network is up
+and repeats every 20 s. If the new firmware does not get there within
+10 minutes after the start, or restarts more than three times without
+getting there, it selects the previous OTA slot again and restarts. The
+reason is shown in the log of the next v2 start. A firmware flashed over
+the serial port is never on trial.
+
+### 9.2 Debug interface
+
+`POST /api/debug/stm32` with `msg` (message id, decimal or `0x..`) and
+optionally `payload` (hex, at most 40 bytes) sends any request of the
+link protocol to the STM32 and returns the raw answer
+(`{"ok":true,"status":0,"status_name":"ok","response":"00..."}`;
+`response` is the whole payload: status, detail for range/channel
+errors, body). The answer is also processed like a normal one. The main
+loop waits up to 1.5 s for it. Requests that change something (targets,
+configuration, RESET) take effect; HELLO with the reset flag disturbs the
+sequence numbers and should not be sent.
+
 ## 10. Phasing
 
 | Step | Content |

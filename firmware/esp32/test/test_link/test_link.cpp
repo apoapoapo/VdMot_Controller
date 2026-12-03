@@ -324,6 +324,28 @@ static void test_capture_via_link(void)
     TEST_ASSERT_TRUE(strstr(r.m().capture_error, "status") != nullptr);
 }
 
+static void test_raw_request(void)
+{
+    Rig r;
+    r.runMs(2000);
+    TEST_ASSERT_TRUE(r.client.rawRequest(7, VDM_MSG_GET_DIAG, nullptr, 0));
+    r.runMs(200);
+    TEST_ASSERT_EQUAL_UINT16(7, r.m().raw.id);
+    TEST_ASSERT_TRUE(r.m().raw.answered);
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, r.m().raw.payload[0]);
+    TEST_ASSERT_EQUAL_UINT8(1u + VDM_DIAG_LEN, r.m().raw.len);
+    const uint8_t ch = 0;
+    TEST_ASSERT_TRUE(r.client.rawRequest(8, VDM_MSG_GET_VALVE_DETAIL, &ch, 1));
+    TEST_ASSERT_TRUE(r.client.rawRequest(9, 0x7E, nullptr, 0));
+    r.runMs(300);
+    TEST_ASSERT_EQUAL_UINT16(9, r.m().raw.id);
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_UNKNOWN_MSG, r.m().raw.payload[0]);
+    TEST_ASSERT_FALSE(r.client.rawRequest(0, VDM_MSG_PING, nullptr, 0));
+    TEST_ASSERT_FALSE(r.client.rawRequest(10, VDM_EVT_MOVE, nullptr, 0));
+    uint8_t big[vdm::LinkClient::kRequestMax + 1] = {};
+    TEST_ASSERT_FALSE(r.client.rawRequest(11, VDM_MSG_PING, big, sizeof(big)));
+}
+
 static void test_noisy_wire(void)
 {
     Rig r;
@@ -530,6 +552,7 @@ int main(void)
     RUN_TEST(test_handshake_and_initial_data);
     RUN_TEST(test_target_via_link);
     RUN_TEST(test_capture_via_link);
+    RUN_TEST(test_raw_request);
     RUN_TEST(test_noisy_wire);
     RUN_TEST(test_stm_reboot_resends_targets);
     RUN_TEST(test_silent_stm_requests_hard_reset);

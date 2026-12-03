@@ -45,6 +45,14 @@ struct MoveEntry {
     vdm_evt_move_t m;
 };
 
+/* answer to a raw request (debug interface, LinkClient::rawRequest) */
+struct RawResponse {
+    uint16_t id = 0;       /* id of the request, 0: none yet */
+    bool answered = false; /* false: no answer after all retries */
+    uint8_t len = 0;
+    uint8_t payload[VDM_PAYLOAD_MAX]{}; /* [status] [detail]? [body]? */
+};
+
 struct Model {
     static constexpr uint8_t kMaxSensors = 96;
     static constexpr uint8_t kLogSize = 16;
@@ -91,6 +99,8 @@ struct Model {
     uint32_t move_seq = 0; /* number of runs received */
 
     void addMove(uint32_t ms, const vdm_evt_move_t &m);
+
+    RawResponse raw;
 
     /* run capture (CAPTURE / EVT_CAPTURE); the data itself goes to the
      * CaptureSink of the LinkClient */
