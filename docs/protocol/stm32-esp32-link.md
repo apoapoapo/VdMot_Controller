@@ -508,7 +508,7 @@ Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 | `0x85` | `EVT_LINK_TIMEOUT` | `failsafe_pos` u16 | `link_timeout_s` expired; sent as soon as the ESP responds again |
 | `0x86` | `EVT_LOG` | `level` u8 (`0` error, `1` warn, `2` info, `3` debug), `text` (UTF-8, ≤ 200 bytes, not null-terminated) | diagnostic messages; the ESP forwards them to syslog or the web UI |
 
-| `0x87` | `EVT_MOVE` | see below (38 bytes) | end of every motor run (move, reference, calibration and detection runs) |
+| `0x87` | `EVT_MOVE` | see below (60 bytes) | end of every motor run (move, reference, calibration and detection runs) |
 
 `EVT_MOVE` (diagnostics of the position tracking, firmware 2.1): `channel`
 u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),
@@ -521,7 +521,12 @@ driven), `coast_pulses` u16 (counted after switching off), `duration_ms`
 u32, `mean_ma10` u16, `peak_ma10` u16, `iv_min_10us` u16, `iv_mean_10us`
 u16, `iv_max_10us` u16 (pulse intervals while driven, without the first
 two), `iv_short` u16 and `iv_long` u16 (intervals below 1/2 and above 1.6
-times the running average: extra and missed pulses). An ESP that does not
+times the running average: extra and missed pulses), `iv_hist` 11 × u16
+(number of intervals per class of interval / running average: < 0.25,
+< 0.5, < 0.75, < 0.875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25, < 2.75,
+≥ 2.75; the first counted interval only sets the average). The direction
+and the requested pulses are those of the reported run, also within a
+calibration. An ESP that does not
 know the event ignores it.
 
 `EVT_LOG` with level debug is only sent if the ESP enables it via

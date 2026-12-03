@@ -122,6 +122,14 @@ static void test_pulse_interval_statistics(void)
     TEST_ASSERT_EQUAL_UINT32(10000, r.iv_mean_us); /* 430 ms / 43 */
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_short);
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_long);
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
+        sum += r.iv_hist[i];
+    }
+    TEST_ASSERT_EQUAL_UINT32(42, sum);         /* the first interval sets the average */
+    TEST_ASSERT_EQUAL_UINT16(1, r.iv_hist[1]); /* 3 ms: 0.3 */
+    TEST_ASSERT_EQUAL_UINT16(1, r.iv_hist[8]); /* 20 ms: 2.0 */
+    TEST_ASSERT_TRUE(r.iv_hist[4] >= 30);      /* about the average */
 }
 
 static void test_endstop_relative_threshold(void)

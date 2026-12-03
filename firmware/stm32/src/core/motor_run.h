@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #include "core/ports.h"
+#include "vdm/link.h"
 
 namespace vdm
 {
@@ -62,8 +63,9 @@ struct RunResult {
     uint32_t iv_min_us;
     uint32_t iv_mean_us;
     uint32_t iv_max_us;
-    uint16_t iv_short; /* below 1/2 of the running average: extra pulse? */
-    uint16_t iv_long;  /* above 1.6 times the running average: missed pulse? */
+    uint16_t iv_short;                    /* below 1/2 of the running average: extra pulse? */
+    uint16_t iv_long;                     /* above 1.6 times the running average: missed pulse? */
+    uint16_t iv_hist[VDM_MOVE_HIST_BINS]; /* see vdm_evt_move_t */
 };
 
 class MotorRun
@@ -161,6 +163,7 @@ class MotorRun
     uint32_t iv_avg_x8_ = 0; /* running average * 8 */
     uint16_t iv_short_ = 0;
     uint16_t iv_long_ = 0;
+    uint16_t iv_hist_[VDM_MOVE_HIST_BINS] = {};
 };
 
 } // namespace vdm

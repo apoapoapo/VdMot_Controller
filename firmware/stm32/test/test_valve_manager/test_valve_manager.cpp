@@ -132,10 +132,22 @@ static void test_move_events(void)
     Rig r;
     r.vm.setTarget(0, 500);
     TEST_ASSERT_TRUE(r.settle());
-    vdm_evt_move_t e;
+    /* detection, calibration (home open, close, open) and the first move;
+     * the queue keeps the last four */
+    vdm_evt_move_t e, ev[4];
+    int n = 0;
     while (r.vm.popMoveEvent(e)) {
-        /* detection, calibration and the first move */
+        ev[n++ % 4] = e;
     }
+    TEST_ASSERT_TRUE(n >= 4);
+    const vdm_evt_move_t &cl = ev[(n - 3) % 4], &op = ev[(n - 2) % 4];
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_CALIBRATE, cl.job);
+    TEST_ASSERT_EQUAL_UINT8(0, cl.open);
+    TEST_ASSERT_UINT32_WITHIN(10, 5000, cl.pulses + cl.coast_pulses);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_CALIBRATE, op.job);
+    TEST_ASSERT_EQUAL_UINT8(1, op.open);
+    TEST_ASSERT_UINT32_WITHIN(10, 6000, op.pulses + op.coast_pulses);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_MOVE, ev[(n - 1) % 4].job);
     uint16_t from = st(r, 0).actual;
     r.vm.setTarget(0, 300);
     TEST_ASSERT_TRUE(r.settle());

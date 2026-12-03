@@ -62,6 +62,9 @@ bool MotorRun::start(const RunParams &params)
     iv_avg_x8_ = 0;
     iv_short_ = 0;
     iv_long_ = 0;
+    for (uint16_t &h : iv_hist_) {
+        h = 0;
+    }
 
     releaseFence();
     phase_ = kRunning;
@@ -125,6 +128,9 @@ RunResult MotorRun::result() const
     r.iv_mean_us = iv_cnt_ ? static_cast<uint32_t>(iv_sum_ / iv_cnt_) : 0;
     r.iv_short = iv_short_;
     r.iv_long = iv_long_;
+    for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
+        r.iv_hist[i] = iv_hist_[i];
+    }
     return r;
 }
 
@@ -173,6 +179,17 @@ void MotorRun::onPulse(uint32_t now_us)
                         iv_short_++;
                     } else if (iv * 10u > avg * 16u) {
                         iv_long_++;
+                    }
+                    /* class in eighths of the average */
+                    static const uint8_t kEdges[VDM_MOVE_HIST_BINS - 1] = {2,  4,  6,  7,  9,
+                                                                           10, 12, 14, 18, 22};
+                    uint32_t e8 = avg ? iv * 8u / avg : 0;
+                    uint8_t bin = 0;
+                    while (bin < VDM_MOVE_HIST_BINS - 1 && e8 >= kEdges[bin]) {
+                        bin++;
+                    }
+                    if (iv_hist_[bin] < 0xFFFFu) {
+                        iv_hist_[bin]++;
                     }
                     iv_min_ = iv < iv_min_ ? iv : iv_min_;
                     iv_max_ = iv > iv_max_ ? iv : iv_max_;

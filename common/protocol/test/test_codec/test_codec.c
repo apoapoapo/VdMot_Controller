@@ -446,7 +446,8 @@ static void test_events(void)
                         .iv_mean_10us = 1388,
                         .iv_max_10us = 2930,
                         .iv_short = 0,
-                        .iv_long = 3},
+                        .iv_long = 3,
+                        .iv_hist = {0, 1, 2, 30, 600, 12, 3, 2, 1, 0, 1}},
                    m2;
     TEST_ASSERT_TRUE(vdm_enc_evt_move(&m, buf, sizeof(buf), &n));
     TEST_ASSERT_EQUAL_size_t(VDM_EVT_MOVE_LEN, n);

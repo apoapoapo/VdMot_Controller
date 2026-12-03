@@ -214,6 +214,8 @@ class ValveManager
     int32_t run_start_ppm_ = 0;
     uint16_t run_start_pos_ = 0; /* 0.1 % or VDM_POS_UNKNOWN */
     uint16_t run_start_target_ = 0;
+    Dir run_dir_ = Dir::Close; /* job_dir_ may change before the report */
+    uint32_t run_start_target_pulses_ = 0;
     uint32_t run_target_pulses_ = 0;
     bool stop_requested_ = false;
 

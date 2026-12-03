@@ -106,6 +106,7 @@ typedef enum {
 #define VDM_RESET_MAGIC 0x52535431u /* "RST1" */
 #define VDM_SENSORS_PER_MSG 12u
 #define VDM_LOG_TEXT_MAX 200u
+#define VDM_MOVE_HIST_BINS 11u
 
 /* ---------------------------------------------------------------------- */
 /* Enumerations                                                            */
@@ -364,6 +365,10 @@ typedef struct {
     uint16_t iv_max_10us;
     uint16_t iv_short;
     uint16_t iv_long;
+    /* intervals relative to the running average, in the classes
+     * < .25, < .5, < .75, < .875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25,
+     * < 2.75, >= 2.75 */
+    uint16_t iv_hist[VDM_MOVE_HIST_BINS];
 } vdm_evt_move_t;
 
 typedef struct {

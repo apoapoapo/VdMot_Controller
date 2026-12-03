@@ -390,12 +390,12 @@ void ValveManager::pushMoveEvent(const RunResult &r)
         e.job = VDM_JOB_MOVE;
         break;
     }
-    e.open = job_dir_ == Dir::Open ? 1u : 0u;
+    e.open = run_dir_ == Dir::Open ? 1u : 0u;
     e.end = stop_requested_ ? static_cast<uint8_t>(VDM_RUN_ABORTED) : runEnd(r.outcome);
     e.from = run_start_pos_;
     e.to = c.p.calibrated ? actualPermille(c) : static_cast<uint16_t>(VDM_POS_UNKNOWN);
     e.target = run_start_target_;
-    e.target_pulses = run_target_pulses_;
+    e.target_pulses = run_start_target_pulses_;
     e.pulses = r.pulses - r.coast_pulses;
     e.coast_pulses = sat16(r.coast_pulses);
     e.duration_ms = r.duration_ms;
@@ -406,6 +406,9 @@ void ValveManager::pushMoveEvent(const RunResult &r)
     e.iv_max_10us = sat16(r.iv_max_us / 10u);
     e.iv_short = r.iv_short;
     e.iv_long = r.iv_long;
+    for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
+        e.iv_hist[i] = r.iv_hist[i];
+    }
 
     if (move_count_ == kMoveEventQueue) {
         move_head_ = static_cast<uint8_t>((move_head_ + 1u) % kMoveEventQueue);
@@ -575,6 +578,8 @@ void ValveManager::beginRun(uint32_t now_ms)
     run_start_ppm_ = c.pos_ppm;
     run_start_pos_ = c.p.calibrated ? actualPermille(c) : static_cast<uint16_t>(VDM_POS_UNKNOWN);
     run_start_target_ = c.target;
+    run_dir_ = job_dir_;
+    run_start_target_pulses_ = run_target_pulses_;
     last_live_ms_ = now_ms;
     if (!run_.start(p)) {
         /* cannot happen in normal operation; retry on the next tick */
