@@ -62,6 +62,7 @@ bool MotorRun::start(const RunParams &params)
     iv_avg_x8_ = 0;
     iv_short_ = 0;
     iv_long_ = 0;
+    rejected_ = 0;
     for (uint16_t &h : iv_hist_) {
         h = 0;
     }
@@ -128,6 +129,7 @@ RunResult MotorRun::result() const
     r.iv_mean_us = iv_cnt_ ? static_cast<uint32_t>(iv_sum_ / iv_cnt_) : 0;
     r.iv_short = iv_short_;
     r.iv_long = iv_long_;
+    r.rejected = rejected_;
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         r.iv_hist[i] = iv_hist_[i];
     }
@@ -157,50 +159,78 @@ void MotorRun::finish(RunOutcome outcome)
 
 void MotorRun::onPulse(uint32_t now_us)
 {
+    pulse(now_us, true);
+}
+
+void MotorRun::intervalStats(uint32_t iv)
+{
+    if (iv_cnt_ == 0) {
+        iv_min_ = iv_max_ = iv;
+        iv_avg_x8_ = iv * 8u;
+    } else {
+        uint32_t avg = iv_avg_x8_ / 8u;
+        if (iv * 2u < avg) {
+            iv_short_++;
+        } else if (iv * 10u > avg * 16u) {
+            iv_long_++;
+        }
+        histogram(iv, avg);
+        iv_min_ = iv < iv_min_ ? iv : iv_min_;
+        iv_max_ = iv > iv_max_ ? iv : iv_max_;
+        /* average over ~8 intervals, follows the speed */
+        iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
+    }
+    iv_sum_ += iv;
+    iv_cnt_++;
+}
+
+void MotorRun::histogram(uint32_t iv, uint32_t avg)
+{
+    /* class in eighths of the average */
+    static const uint8_t kEdges[VDM_MOVE_HIST_BINS - 1] = {2, 4, 6, 7, 9, 10, 12, 14, 18, 22};
+    uint32_t e8 = avg ? iv * 8u / avg : 0;
+    uint8_t bin = 0;
+    while (bin < VDM_MOVE_HIST_BINS - 1 && e8 >= kEdges[bin]) {
+        bin++;
+    }
+    if (iv_hist_[bin] < 0xFFFFu) {
+        iv_hist_[bin]++;
+    }
+}
+
+void MotorRun::pulse(uint32_t now_us, bool timed)
+{
     uint8_t p = phase_;
     if (p != kRunning && p != kCoasting) {
         return;
     }
+    bool driven = p == kRunning && !target_hit_;
+    if (pulses_ > 0) {
+        uint32_t iv = now_us - last_us_;
+        uint32_t avg = iv_avg_x8_ / 8u;
+        /* holdoff: an edge less than half the usual interval after the last
+         * counted pulse is not a new commutation. Under load (closing
+         * against the valve spring) the back-EMF detector gives such extra
+         * edges; counting them shifts the position. */
+        if (timed && iv_cnt_ >= kHoldoffAfter && iv * 2u < avg) {
+            if (rejected_ < 0xFFFFu) {
+                rejected_++;
+            }
+            if (driven) {
+                iv_short_++;
+                histogram(iv, avg);
+            }
+            return;
+        }
+        if (driven && ++iv_seen_ > kIvSkip) {
+            intervalStats(iv);
+        }
+    }
+    last_us_ = now_us;
     uint32_t n = pulses_ + 1u;
     pulses_ = n;
-    if (p == kCoasting || target_hit_) {
+    if (!driven) {
         coast_pulses_++;
-    } else {
-        /* intervals while driven: the first ones are the start-up */
-        if (n > 1u) {
-            uint32_t iv = now_us - last_us_;
-            if (++iv_seen_ > kIvSkip) {
-                if (iv_cnt_ == 0) {
-                    iv_min_ = iv_max_ = iv;
-                    iv_avg_x8_ = iv * 8u;
-                } else {
-                    uint32_t avg = iv_avg_x8_ / 8u;
-                    if (iv * 2u < avg) {
-                        iv_short_++;
-                    } else if (iv * 10u > avg * 16u) {
-                        iv_long_++;
-                    }
-                    /* class in eighths of the average */
-                    static const uint8_t kEdges[VDM_MOVE_HIST_BINS - 1] = {2,  4,  6,  7,  9,
-                                                                           10, 12, 14, 18, 22};
-                    uint32_t e8 = avg ? iv * 8u / avg : 0;
-                    uint8_t bin = 0;
-                    while (bin < VDM_MOVE_HIST_BINS - 1 && e8 >= kEdges[bin]) {
-                        bin++;
-                    }
-                    if (iv_hist_[bin] < 0xFFFFu) {
-                        iv_hist_[bin]++;
-                    }
-                    iv_min_ = iv < iv_min_ ? iv : iv_min_;
-                    iv_max_ = iv > iv_max_ ? iv : iv_max_;
-                    /* average over ~8 intervals, follows the speed */
-                    iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
-                }
-                iv_sum_ += iv;
-                iv_cnt_++;
-            }
-        }
-        last_us_ = now_us;
     }
     if (p == kRunning) {
         last_pulse_ms_ = elapsed_ms_;

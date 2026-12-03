@@ -365,6 +365,7 @@ typedef struct {
     uint16_t iv_max_10us;
     uint16_t iv_short;
     uint16_t iv_long;
+    uint16_t rejected; /* edges ignored by the pulse holdoff */
     /* intervals relative to the running average, in the classes
      * < .25, < .5, < .75, < .875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25,
      * < 2.75, >= 2.75 */

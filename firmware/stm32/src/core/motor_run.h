@@ -66,6 +66,7 @@ struct RunResult {
     uint16_t iv_short;                    /* below 1/2 of the running average: extra pulse? */
     uint16_t iv_long;                     /* above 1.6 times the running average: missed pulse? */
     uint16_t iv_hist[VDM_MOVE_HIST_BINS]; /* see vdm_evt_move_t */
+    uint16_t rejected;                    /* edges ignored by the holdoff, not in `pulses` */
 };
 
 class MotorRun
@@ -84,6 +85,8 @@ class MotorRun
     static constexpr uint16_t kCoastMs = 100;
     /* start-up intervals not used for the interval statistics */
     static constexpr uint8_t kIvSkip = 2;
+    /* the pulse holdoff starts once the average interval is known */
+    static constexpr uint8_t kHoldoffAfter = 8;
 
     explicit MotorRun(MotorPort &port) : port_(port) {}
 
@@ -116,7 +119,7 @@ class MotorRun
     void onPulse(uint32_t now_us);
     void onPulse()
     {
-        onPulse(elapsed_ms_ * 1000u);
+        pulse(elapsed_ms_ * 1000u, false); /* no holdoff with the ms clock */
     }
     void onSample(int16_t current_ma10);
 
@@ -124,6 +127,9 @@ class MotorRun
     enum Phase : uint8_t { kIdle, kRunning, kCoasting, kDone };
 
     void finish(RunOutcome outcome);
+    void pulse(uint32_t now_us, bool timed);
+    void intervalStats(uint32_t iv);
+    void histogram(uint32_t iv, uint32_t avg);
     void setThreshold(uint16_t ref_ma10);
 
     MotorPort &port_;
@@ -164,6 +170,7 @@ class MotorRun
     uint16_t iv_short_ = 0;
     uint16_t iv_long_ = 0;
     uint16_t iv_hist_[VDM_MOVE_HIST_BINS] = {};
+    uint16_t rejected_ = 0;
 };
 
 } // namespace vdm

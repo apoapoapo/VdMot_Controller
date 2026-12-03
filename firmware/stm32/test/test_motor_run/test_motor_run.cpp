@@ -87,7 +87,7 @@ static void test_target_reached_counts_coast_pulses(void)
     TEST_ASSERT_TRUE(run->start(params()));
 }
 
-static void test_pulse_interval_statistics(void)
+static void test_pulse_interval_statistics_and_holdoff(void)
 {
     TEST_ASSERT_TRUE(run->start(params()));
     uint32_t us = 0;
@@ -95,11 +95,12 @@ static void test_pulse_interval_statistics(void)
     run->onPulse(us);
     run->onPulse(us += 30000);
     run->onPulse(us += 20000);
-    /* steady 10 ms, one extra pulse (3 + 7 ms) and one missed pulse (20 ms) */
+    /* steady 10 ms, one extra edge (3 ms after a pulse) and one missed
+     * pulse (20 ms) */
     for (int i = 0; i < 20; i++) {
         run->onPulse(us += 10000);
     }
-    run->onPulse(us += 3000);
+    run->onPulse(us += 3000); /* ignored */
     run->onPulse(us += 7000);
     for (int i = 0; i < 10; i++) {
         run->onPulse(us += 10000);
@@ -114,22 +115,44 @@ static void test_pulse_interval_statistics(void)
     finishCoast();
     vdm::RunResult r = run->result();
     TEST_ASSERT_EQUAL(RunOutcome::Aborted, r.outcome);
-    TEST_ASSERT_EQUAL_UINT32(47, r.pulses);
+    TEST_ASSERT_EQUAL_UINT32(46, r.pulses);
     TEST_ASSERT_EQUAL_UINT32(1, r.coast_pulses);
-    TEST_ASSERT_EQUAL_UINT32(43, r.iv_count);
-    TEST_ASSERT_EQUAL_UINT32(3000, r.iv_min_us);
+    TEST_ASSERT_EQUAL_UINT16(1, r.rejected);
+    TEST_ASSERT_EQUAL_UINT32(42, r.iv_count);
+    TEST_ASSERT_EQUAL_UINT32(10000, r.iv_min_us);
     TEST_ASSERT_EQUAL_UINT32(20000, r.iv_max_us);
-    TEST_ASSERT_EQUAL_UINT32(10000, r.iv_mean_us); /* 430 ms / 43 */
+    TEST_ASSERT_EQUAL_UINT32(430000u / 42u, r.iv_mean_us);
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_short);
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_long);
     uint32_t sum = 0;
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         sum += r.iv_hist[i];
     }
-    TEST_ASSERT_EQUAL_UINT32(42, sum);         /* the first interval sets the average */
+    /* the first interval sets the average; the ignored edge is included */
+    TEST_ASSERT_EQUAL_UINT32(42, sum);
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_hist[1]); /* 3 ms: 0.3 */
     TEST_ASSERT_EQUAL_UINT16(1, r.iv_hist[8]); /* 20 ms: 2.0 */
-    TEST_ASSERT_TRUE(r.iv_hist[4] >= 30);      /* about the average */
+    TEST_ASSERT_EQUAL_UINT16(40, r.iv_hist[4]);
+}
+
+static void test_holdoff_waits_for_the_average(void)
+{
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    /* early in the run nothing is ignored */
+    run->onPulse(us);
+    run->onPulse(us += 10000);
+    run->onPulse(us += 1000);
+    for (int i = 0; i < 12; i++) {
+        run->onPulse(us += 10000);
+    }
+    run->onPulse(us += 1000); /* now ignored */
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT32(15, r.pulses);
+    TEST_ASSERT_EQUAL_UINT16(1, r.rejected);
 }
 
 static void test_endstop_relative_threshold(void)
@@ -294,7 +317,8 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_target_reached_counts_coast_pulses);
-    RUN_TEST(test_pulse_interval_statistics);
+    RUN_TEST(test_pulse_interval_statistics_and_holdoff);
+    RUN_TEST(test_holdoff_waits_for_the_average);
     RUN_TEST(test_endstop_relative_threshold);
     RUN_TEST(test_endstop_negative_current);
     RUN_TEST(test_inrush_is_blanked);

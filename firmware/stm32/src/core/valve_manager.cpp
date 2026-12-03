@@ -406,6 +406,7 @@ void ValveManager::pushMoveEvent(const RunResult &r)
     e.iv_max_10us = sat16(r.iv_max_us / 10u);
     e.iv_short = r.iv_short;
     e.iv_long = r.iv_long;
+    e.rejected = r.rejected;
     for (unsigned i = 0; i < VDM_MOVE_HIST_BINS; i++) {
         e.iv_hist[i] = r.iv_hist[i];
     }
