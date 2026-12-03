@@ -33,7 +33,7 @@ namespace
 {
 
 WebServer server(80);
-vdm::Model &g_model = *new vdm::Model();  /* copy for the handlers, large: heap */
+vdm::Model &g_model = loopModel();        /* shared main loop copy, see shared.h */
 vdm::Config &g_next = *new vdm::Config(); /* configuration being changed */
 bool g_upload_ok = false;
 String g_upload_error;
@@ -837,12 +837,16 @@ void handleConfigSection()
     }
     char err[128];
     {
-        /* freed before saving, which needs its own buffers */
-        DynamicJsonDocument in(16384);
-        if (!docAllocated(in, 16384)) {
+        /* freed before saving, which needs its own buffers; sized from the
+         * request (a section is usually small) */
+        const String &body = server.arg("plain");
+        size_t want = body.length() * 4u + 1024u;
+        want = want < 16384u ? want : 16384u;
+        DynamicJsonDocument in(want);
+        if (!docAllocated(in, want)) {
             return;
         }
-        DeserializationError e = deserializeJson(in, server.arg("plain"));
+        DeserializationError e = deserializeJson(in, body);
         if (e) {
             reply(false, String("invalid JSON: ") + e.c_str());
             return;

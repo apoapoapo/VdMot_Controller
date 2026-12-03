@@ -36,8 +36,8 @@ RTC_NOINIT_ATTR RtcState g_rtc;
 
 vdm::ControlEngine g_engine;
 vdm::SensorCalibration g_cal;
-uint16_t g_interval_restore = 0;         /* see RtcState */
-vdm::Model &g_model = *new vdm::Model(); /* copy of the link model, large: heap */
+uint16_t g_interval_restore = 0;   /* see RtcState */
+vdm::Model &g_model = loopModel(); /* shared main loop copy of the link model */
 uint32_t g_last_tick = 0;
 bool g_kick = true;
 uint32_t g_last_failsafe_sync = 0;

@@ -68,8 +68,8 @@ char g_lwt_topic[128] = "";
 bool g_resubscribe = false;
 uint32_t g_last_check = 0;
 uint32_t g_last_full = 0;
-vdm::Model &g_model = *new vdm::Model();
-OutMsg &g_msg = *new OutMsg(); /* built in the main loop */
+vdm::Model &g_model = loopModel(); /* shared main loop copy, see shared.h */
+OutMsg &g_msg = *new OutMsg();     /* built in the main loop */
 
 /* change detection: CRC of the last payload per state topic */
 enum : uint8_t { kSlotLink, kSlotState, kSlotZone = 2 };

@@ -61,6 +61,10 @@ bool receiveCommand(Command &c); /* link task, non-blocking */
 void publishModel(const vdm::Model &m, const char *last_error);
 /* copies the latest model; returns false before the first publish */
 bool readModel(vdm::Model &out, char *last_error, size_t err_len);
+/* one copy of the model for everything in the main loop (web, control,
+ * MQTT publishing): each user refreshes it with readModel() before use.
+ * Main loop task only. */
+vdm::Model &loopModel();
 
 void setUpdateStatus(const UpdateStatus &s);
 UpdateStatus updateStatus();
