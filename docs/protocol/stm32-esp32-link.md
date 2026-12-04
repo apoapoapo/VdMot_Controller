@@ -409,6 +409,22 @@ Shared by all channels. Fields:
 | `move_timeout_s` | u16 | 10…600 | 120 | maximum duration of a single move |
 | `min_stroke_counts` | u16 | 100…60000 | 2000 | minimum pulses for a valid stroke (HmIP-VdMot on the test board: ~3100–3800) |
 | `max_calib_retries` | u8 | 0…5 | 2 | retries after a failed calibration |
+| `brake_mode` | u8 | 0…2 | 0 | firmware 2.1: stopping at the target, see below |
+| `brake_ms` | u8 | 1…100 | 20 | firmware 2.1: braking time |
+
+Braking (firmware 2.1, for tests): without braking (`0`) the driver is
+only disabled at the target; the motor runs out without current, and as
+the pulses are the ripple of the current, the run-out is not counted
+(measured on valve 4: about 49 pulses per opening and 32 per closing
+stop). `1` (alternate) keeps the driver on and toggles the direction every
+millisecond for `brake_ms`: 0 V on average, so the motor is braked but
+cannot be driven back; edges in this time are ignored. `2` (reverse)
+drives the motor backwards for `brake_ms`; edges in this time are counted
+as coasting pulses of the old direction, so it must be short enough that
+the motor does not turn back. The motor current is recorded during the
+braking. A body of 15 bytes (firmware 2.0, without the two fields) is
+accepted and means no braking; the STM32 also loads a stored configuration
+of firmware 2.0.
 
 Endstop detection: after the inrush blanking the filtered current is
 compared with `mean × factor/10` (capped at `endstop_abs_ma`); 20

@@ -24,7 +24,8 @@ extern "C" {
 #define VDM_HELLO_LEN 34u
 #define VDM_RESET_LEN 4u
 #define VDM_SYSTEM_CONFIG_LEN 11u
-#define VDM_MOTOR_PARAMS_LEN 15u
+#define VDM_MOTOR_PARAMS_LEN 17u
+#define VDM_MOTOR_PARAMS_LEN_V1 15u /* without brake_mode / brake_ms */
 #define VDM_VALVE_STATE_LEN 10u
 #define VDM_VALVE_DETAIL_LEN 55u
 #define VDM_SENSOR_VALUE_LEN 16u

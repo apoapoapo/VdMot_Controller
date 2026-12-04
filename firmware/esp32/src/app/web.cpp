@@ -214,6 +214,8 @@ void putMotorParams(JsonObject o, const vdm_motor_params_t &m)
     o["move_timeout_s"] = m.move_timeout_s;
     o["min_stroke_counts"] = m.min_stroke_counts;
     o["max_calib_retries"] = m.max_calib_retries;
+    o["brake_mode"] = m.brake_mode;
+    o["brake_ms"] = m.brake_ms;
 }
 
 /* live values of the room control */
@@ -1107,7 +1109,12 @@ void handleMotorParams()
     vdm_motor_params_t &m = c.motor;
     uint8_t buf[VDM_MOTOR_PARAMS_LEN];
     size_t n;
-    if (!argU8("endstop_factor_open", m.endstop_factor_open) ||
+    /* brake: optional, off by default */
+    m.brake_mode = vdm_motor_params_default.brake_mode;
+    m.brake_ms = vdm_motor_params_default.brake_ms;
+    if ((server.hasArg("brake_mode") && !argU8("brake_mode", m.brake_mode)) ||
+        (server.hasArg("brake_ms") && !argU8("brake_ms", m.brake_ms)) ||
+        !argU8("endstop_factor_open", m.endstop_factor_open) ||
         !argU8("endstop_factor_close", m.endstop_factor_close) ||
         !argU16("endstop_abs_ma", m.endstop_abs_ma) ||
         !argU16("inrush_blank_ms", m.inrush_blank_ms) ||

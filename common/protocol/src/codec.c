@@ -30,6 +30,8 @@ const vdm_motor_params_t vdm_motor_params_default = {
     .move_timeout_s = 120,
     .min_stroke_counts = 2000,
     .max_calib_retries = 2,
+    .brake_mode = VDM_BRAKE_OFF,
+    .brake_ms = 20,
 };
 
 /* ---------------------------------------------------------------------- */
@@ -469,6 +471,12 @@ static vdm_status_t check_motor_params(const vdm_motor_params_t *m, uint8_t *bad
     if (m->max_calib_retries > 5) {
         return range_err(bad, 8);
     }
+    if (m->brake_mode > VDM_BRAKE_LAST) {
+        return range_err(bad, 9);
+    }
+    if (!in_range(m->brake_ms, 1, 100)) {
+        return range_err(bad, 10);
+    }
     return VDM_OK;
 }
 
@@ -487,13 +495,15 @@ bool vdm_enc_motor_params(const vdm_motor_params_t *in, uint8_t *out, size_t cap
     w_u16(&w, in->move_timeout_s);
     w_u16(&w, in->min_stroke_counts);
     w_u8(&w, in->max_calib_retries);
+    w_u8(&w, in->brake_mode);
+    w_u8(&w, in->brake_ms);
     return w_done(&w, out_len);
 }
 
 vdm_status_t vdm_dec_motor_params(const uint8_t *p, size_t len, vdm_motor_params_t *out,
                                   uint8_t *bad)
 {
-    if (len != VDM_MOTOR_PARAMS_LEN) {
+    if (len != VDM_MOTOR_PARAMS_LEN && len != VDM_MOTOR_PARAMS_LEN_V1) {
         return VDM_ERR_BAD_LEN;
     }
     rd_t r = RD_INIT(p, len);
@@ -506,6 +516,13 @@ vdm_status_t vdm_dec_motor_params(const uint8_t *p, size_t len, vdm_motor_params
     out->move_timeout_s = r_u16(&r);
     out->min_stroke_counts = r_u16(&r);
     out->max_calib_retries = r_u8(&r);
+    if (len == VDM_MOTOR_PARAMS_LEN) {
+        out->brake_mode = r_u8(&r);
+        out->brake_ms = r_u8(&r);
+    } else {
+        out->brake_mode = vdm_motor_params_default.brake_mode;
+        out->brake_ms = vdm_motor_params_default.brake_ms;
+    }
     return check_motor_params(out, bad);
 }
 

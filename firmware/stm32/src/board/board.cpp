@@ -49,6 +49,11 @@ void Motor::enable(uint8_t channel)
     }
 }
 
+void Motor::setDirection(vdm::Dir dir)
+{
+    digitalWriteFast(kDirection, dir == vdm::Dir::Open ? LOW : HIGH);
+}
+
 void Motor::disableAll()
 {
     for (PinName p : kEnable) {

@@ -36,6 +36,8 @@ bool MotorRun::start(const RunParams &params)
 
     abort_request_ = false;
     target_hit_ = false;
+    braking_ = false;
+    brake_left_ms_ = 0;
     pulses_ = 0;
     last_pulse_ms_ = 0;
     filtered_x16_ = 0;
@@ -179,6 +181,7 @@ int16_t MotorRun::liveCurrentMa10() const
 void MotorRun::finish(RunOutcome outcome)
 {
     port_.disableAll();
+    braking_ = false;
     outcome_ = outcome;
     stop_ms_ = elapsed_ms_;
     coast_ms_ = 0;
@@ -285,6 +288,14 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
     uint16_t resync_before = resync_;
     if (p == kRunning && elapsed_ms_ < params_.start_ignore_ms) {
         /* switch-on transient, not a commutation */
+        if (rejected_ < 0xFFFFu) {
+            rejected_++;
+        }
+        captureEdge(raw, VDM_EDGE_IGNORED, resync_before);
+        return;
+    }
+    if (braking_ && params_.brake_mode == VDM_BRAKE_ALTERNATE) {
+        /* the toggled drive current passes the pulse detector */
         if (rejected_ < 0xFFFFu) {
             rejected_++;
         }
@@ -726,9 +737,19 @@ void MotorRun::countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t 
         turn_sum_ = sum_abs_;
         turn_cnt_ = sum_cnt_;
         if (params_.target_pulses != 0 && n >= params_.target_pulses && !target_hit_) {
-            /* switch off right away for accuracy, finish() follows on the
-             * next sample */
-            port_.disableAll();
+            /* stop right away for accuracy, finish() follows on the next
+             * sample or after the braking */
+            if (params_.brake_mode == VDM_BRAKE_OFF || params_.brake_ms == 0) {
+                port_.disableAll();
+            } else {
+                /* the driver stays on: reversed (or toggled every sample,
+                 * 0 V on average) the motor is braked instead of running
+                 * out without current, where its pulses cannot be seen */
+                brake_dir_ = params_.dir == Dir::Open ? Dir::Close : Dir::Open;
+                port_.setDirection(brake_dir_);
+                brake_left_ms_ = params_.brake_ms;
+                braking_ = true;
+            }
             target_hit_ = true;
         }
     }
@@ -765,6 +786,14 @@ void MotorRun::onSample(int16_t current_ma10)
     }
 
     if (target_hit_) {
+        if (braking_ && brake_left_ms_ > 0) {
+            brake_left_ms_ = static_cast<uint8_t>(brake_left_ms_ - 1u);
+            if (params_.brake_mode == VDM_BRAKE_ALTERNATE) {
+                brake_dir_ = brake_dir_ == Dir::Open ? Dir::Close : Dir::Open;
+                port_.setDirection(brake_dir_);
+            }
+            return;
+        }
         finish(RunOutcome::TargetReached);
         return;
     }

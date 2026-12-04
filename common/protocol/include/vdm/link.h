@@ -276,7 +276,20 @@ typedef struct {
     uint16_t move_timeout_s;
     uint16_t min_stroke_counts;
     uint8_t max_calib_retries;
+    /* firmware 2.1, optional on the link (a 15-byte body leaves them off):
+     * how the motor is stopped at the target, vdm_brake_mode_t */
+    uint8_t brake_mode;
+    uint8_t brake_ms; /* duration of the braking, 1..100 ms */
 } vdm_motor_params_t;
+
+/* Stopping at the target. Without braking the driver only switches off and
+ * the motor runs out without current, so its pulses are not seen. */
+typedef enum {
+    VDM_BRAKE_OFF = 0,       /* switch off, the motor runs out */
+    VDM_BRAKE_ALTERNATE = 1, /* driver on, direction toggled every 1 ms: 0 V on average */
+    VDM_BRAKE_REVERSE = 2,   /* driver on, direction reversed for brake_ms */
+} vdm_brake_mode_t;
+#define VDM_BRAKE_LAST VDM_BRAKE_REVERSE
 
 typedef struct {
     uint8_t channel;

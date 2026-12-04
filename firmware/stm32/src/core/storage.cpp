@@ -19,6 +19,8 @@ namespace
 constexpr uint8_t kChannelLen = 26;
 constexpr uint8_t kChannelLayout = 2;
 constexpr uint8_t kSystemLen = VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN + 2;
+/* system record of firmware 2.0 (motor parameters without the brake) */
+constexpr uint8_t kSystemLenV1 = VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN_V1 + 2;
 constexpr uint8_t kCountersLen = 8;
 constexpr uint8_t kTargetsLen = 2 * VDM_MAX_CHANNELS;
 
@@ -90,11 +92,12 @@ bool Storage::load(uint8_t rec, uint8_t *payload)
             continue;
         }
         const uint8_t *b = buf[i];
-        if (b[0] != kMagic || b[1] != s.type || b[3] != s.len) {
+        bool len_ok = b[3] == s.len || (rec == kRecSystem && b[3] == kSystemLenV1);
+        if (b[0] != kMagic || b[1] != s.type || !len_ok) {
             continue;
         }
-        uint16_t crc = vdm_crc16(b, kHeaderLen + s.len);
-        valid[i] = crc == get16(&b[kHeaderLen + s.len]);
+        uint16_t crc = vdm_crc16(b, kHeaderLen + b[3]);
+        valid[i] = crc == get16(&b[kHeaderLen + b[3]]);
     }
 
     int pick = -1;
@@ -109,6 +112,7 @@ bool Storage::load(uint8_t rec, uint8_t *payload)
         return false;
     }
     seq_[rec] = buf[pick][2];
+    loaded_len_ = buf[pick][3];
     newest_is_b_[rec] = pick == 1;
     memcpy(data_[rec], &buf[pick][kHeaderLen], s.len);
     memcpy(payload, &buf[pick][kHeaderLen], s.len);
@@ -122,13 +126,13 @@ bool Storage::loadSystem(SystemData &out)
         return false;
     }
     SystemData d{};
+    size_t mlen = loaded_len_ == kSystemLenV1 ? VDM_MOTOR_PARAMS_LEN_V1 : VDM_MOTOR_PARAMS_LEN;
     if (vdm_dec_system_config(p, VDM_SYSTEM_CONFIG_LEN, &d.sys, nullptr) != VDM_OK ||
-        vdm_dec_motor_params(&p[VDM_SYSTEM_CONFIG_LEN], VDM_MOTOR_PARAMS_LEN, &d.motor, nullptr) !=
-            VDM_OK) {
+        vdm_dec_motor_params(&p[VDM_SYSTEM_CONFIG_LEN], mlen, &d.motor, nullptr) != VDM_OK) {
         return false;
     }
-    d.enabled_mask = get16(&p[VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN]) &
-                     static_cast<uint16_t>(VDM_CHANNEL_MASK_ALL);
+    d.enabled_mask =
+        get16(&p[VDM_SYSTEM_CONFIG_LEN + mlen]) & static_cast<uint16_t>(VDM_CHANNEL_MASK_ALL);
     out = d;
     return true;
 }

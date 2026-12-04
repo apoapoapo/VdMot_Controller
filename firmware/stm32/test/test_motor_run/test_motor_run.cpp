@@ -19,6 +19,13 @@ struct FakeMotor : vdm::MotorPort {
     {
         disables++;
     }
+    int dir_changes = 0;
+    vdm::Dir last_dir = vdm::Dir::Open;
+    void setDirection(vdm::Dir d) override
+    {
+        dir_changes++;
+        last_dir = d;
+    }
 };
 
 FakeMotor motor;
@@ -86,6 +93,59 @@ static void test_target_reached_counts_coast_pulses(void)
     TEST_ASSERT_FALSE(run->start(params())); /* not released yet */
     run->release();
     TEST_ASSERT_TRUE(run->start(params()));
+}
+
+static void test_brake_by_reversing(void)
+{
+    RunParams p = params(100);
+    p.dir = vdm::Dir::Open;
+    p.brake_mode = VDM_BRAKE_REVERSE;
+    p.brake_ms = 10;
+    TEST_ASSERT_TRUE(run->start(p));
+    feed(200, 200, 2);
+    TEST_ASSERT_EQUAL(0, motor.disables); /* still driven, reversed */
+    TEST_ASSERT_EQUAL(1, motor.dir_changes);
+    TEST_ASSERT_TRUE(motor.last_dir == vdm::Dir::Close);
+    /* the motor still turns the old way for a moment: counted */
+    run->onPulse();
+    run->onPulse();
+    for (int i = 0; i < 9; i++) {
+        run->onSample(500);
+    }
+    TEST_ASSERT_EQUAL(0, motor.disables);
+    run->onSample(500);
+    run->onSample(500);
+    TEST_ASSERT_TRUE(motor.disables >= 1);
+    TEST_ASSERT_EQUAL(1, motor.dir_changes);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL(RunOutcome::TargetReached, r.outcome); /* the high current is no endstop */
+    TEST_ASSERT_EQUAL_UINT32(102, r.pulses);
+    TEST_ASSERT_EQUAL_UINT32(2, r.coast_pulses);
+}
+
+static void test_brake_by_alternating(void)
+{
+    RunParams p = params(100);
+    p.dir = vdm::Dir::Close;
+    p.brake_mode = VDM_BRAKE_ALTERNATE;
+    p.brake_ms = 5;
+    TEST_ASSERT_TRUE(run->start(p));
+    feed(200, 200, 2);
+    TEST_ASSERT_EQUAL(0, motor.disables);
+    /* reversed at the target pulse, toggled on the sample right after it */
+    TEST_ASSERT_EQUAL(2, motor.dir_changes);
+    TEST_ASSERT_TRUE(motor.last_dir == vdm::Dir::Close);
+    run->onPulse(); /* edges of the toggled current are ignored */
+    for (int i = 0; i < 6; i++) {
+        run->onSample(500);
+    }
+    TEST_ASSERT_TRUE(motor.disables >= 1);
+    TEST_ASSERT_EQUAL(6, motor.dir_changes); /* switched once, toggled 5 times */
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL(RunOutcome::TargetReached, r.outcome);
+    TEST_ASSERT_EQUAL_UINT32(100, r.pulses);
 }
 
 static void test_pulse_interval_statistics_and_holdoff(void)
@@ -653,6 +713,8 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_target_reached_counts_coast_pulses);
+    RUN_TEST(test_brake_by_reversing);
+    RUN_TEST(test_brake_by_alternating);
     RUN_TEST(test_pulse_interval_statistics_and_holdoff);
     RUN_TEST(test_holdoff_waits_for_the_average);
     RUN_TEST(test_capture_classes);

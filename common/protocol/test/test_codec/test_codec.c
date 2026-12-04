@@ -233,6 +233,24 @@ static void test_motor_params(void)
     TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_motor_params(buf, n, &m2, &bad));
     TEST_ASSERT_EQUAL_UINT8(1, bad);
 
+    /* brake: fields 9 and 10; a body without them (firmware 2.0) still loads */
+    m.brake_mode = VDM_BRAKE_REVERSE;
+    m.brake_ms = 15;
+    TEST_ASSERT_TRUE(vdm_enc_motor_params(&m, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_motor_params(buf, n, &m2, &bad));
+    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_REVERSE, m2.brake_mode);
+    TEST_ASSERT_EQUAL_UINT8(15, m2.brake_ms);
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_motor_params(buf, VDM_MOTOR_PARAMS_LEN_V1, &m2, &bad));
+    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_OFF, m2.brake_mode);
+    buf[15] = 3;
+    TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_motor_params(buf, n, &m2, &bad));
+    TEST_ASSERT_EQUAL_UINT8(9, bad);
+    buf[15] = 1;
+    buf[16] = 0;
+    TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_motor_params(buf, n, &m2, &bad));
+    TEST_ASSERT_EQUAL_UINT8(10, bad);
+    m = vdm_motor_params_default;
+
     m.max_calib_retries = 6;
     TEST_ASSERT_FALSE(vdm_enc_motor_params(&m, buf, sizeof(buf), &n));
 }

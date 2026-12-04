@@ -2,6 +2,8 @@
 
 #include "../support/fake_eeprom.h"
 #include "core/storage.h"
+#include "vdm/codec.h"
+#include "vdm/crc16.h"
 
 using sim::FakeEeprom;
 using vdm::ChannelPersist;
@@ -43,6 +45,40 @@ static void test_empty_eeprom_has_no_records(void)
     TEST_ASSERT_TRUE(s.idle());
 }
 
+static void test_system_record_of_firmware_2_0_loads(void)
+{
+    /* layout before the brake parameters: motor params of 15 bytes */
+    FakeEeprom e;
+    uint8_t *r = &e.mem[0x100];
+    const uint8_t len = VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN_V1 + 2;
+    r[0] = 0x56;
+    r[1] = 1;
+    r[2] = 7;
+    r[3] = len;
+    size_t n = 0;
+    vdm_system_config_t sys = vdm_system_config_default;
+    sys.failsafe_pos = 420;
+    TEST_ASSERT_TRUE(vdm_enc_system_config(&sys, &r[4], VDM_SYSTEM_CONFIG_LEN, &n));
+    uint8_t m[VDM_MOTOR_PARAMS_LEN];
+    vdm_motor_params_t mp = vdm_motor_params_default;
+    mp.max_calib_retries = 3;
+    TEST_ASSERT_TRUE(vdm_enc_motor_params(&mp, m, sizeof(m), &n));
+    memcpy(&r[4 + VDM_SYSTEM_CONFIG_LEN], m, VDM_MOTOR_PARAMS_LEN_V1);
+    r[4 + len - 2] = 0x33; /* enabled mask 0x0033 */
+    r[4 + len - 1] = 0x00;
+    uint16_t crc = vdm_crc16(r, 4u + len);
+    r[4 + len] = (uint8_t)crc;
+    r[5 + len] = (uint8_t)(crc >> 8);
+
+    Storage s(e);
+    SystemData sd;
+    TEST_ASSERT_TRUE(s.loadSystem(sd));
+    TEST_ASSERT_EQUAL_UINT16(420, sd.sys.failsafe_pos);
+    TEST_ASSERT_EQUAL_UINT8(3, sd.motor.max_calib_retries);
+    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_OFF, sd.motor.brake_mode);
+    TEST_ASSERT_EQUAL_HEX16(0x0033, sd.enabled_mask);
+}
+
 static void test_roundtrip_all_records(void)
 {
     FakeEeprom e;
@@ -52,6 +88,7 @@ static void test_roundtrip_all_records(void)
         SystemData sd{vdm_system_config_default, vdm_motor_params_default, 0x0A55};
         sd.sys.failsafe_pos = 650;
         sd.motor.max_calib_retries = 4;
+        sd.motor.brake_mode = VDM_BRAKE_REVERSE;
         s.saveSystem(sd);
         s.saveCounters({42, 9000});
         uint16_t t[12];
@@ -74,6 +111,7 @@ static void test_roundtrip_all_records(void)
     TEST_ASSERT_TRUE(s2.loadSystem(sd));
     TEST_ASSERT_EQUAL_UINT16(650, sd.sys.failsafe_pos);
     TEST_ASSERT_EQUAL_UINT8(4, sd.motor.max_calib_retries);
+    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_REVERSE, sd.motor.brake_mode);
     TEST_ASSERT_EQUAL_HEX16(0x0A55, sd.enabled_mask);
     Counters c;
     TEST_ASSERT_TRUE(s2.loadCounters(c));
@@ -245,6 +283,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_empty_eeprom_has_no_records);
+    RUN_TEST(test_system_record_of_firmware_2_0_loads);
     RUN_TEST(test_roundtrip_all_records);
     RUN_TEST(test_newest_copy_wins_and_slots_alternate);
     RUN_TEST(test_power_loss_during_write_keeps_previous_copy);

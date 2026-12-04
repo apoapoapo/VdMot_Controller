@@ -79,6 +79,21 @@ more closed than tracked.
 Drift of a few pulses per hundred moves is expected; the stroke is about
 3000–4000 pulses, 1 % is about 30–40 pulses.
 
+### Brake modes (firmware 2.1)
+
+The motor parameters `brake_mode` (0 off, 1 alternate, 2 reverse) and
+`brake_ms` choose how the motor is stopped at the target (see
+`docs/protocol/stm32-esp32-link.md`, `SET_MOTOR_PARAMS`). To compare them,
+run the direction test (from 20 % 30 opening steps of 1 % to 50 %, from
+80 % 30 closing steps to 50 %, each with a closing reference run before
+and after) for every setting, e.g. off, alternate 20 ms, reverse 5 / 10 /
+20 ms. Set them with `POST /api/config/motor`: it needs all motor
+parameters, so take the current ones from `motor` in `/api/state` and
+change only the two fields; set `brake_mode=0` again when done. Record a
+few small moves per setting (`/api/capture`): the current during the
+braking shows whether reverse turns the motor back (edges after the
+current reversed).
+
 ### Recording a job for the pulse analysis
 
 1. `POST /api/capture ch=N`, then start the job (a valve-test move, a

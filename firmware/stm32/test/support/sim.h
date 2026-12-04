@@ -66,6 +66,9 @@ class Board : public vdm::MotorPort
     double acc = 0;
     uint32_t enabled_ms = 0;
     uint32_t violations = 0;
+    bool braking = false;
+    uint32_t brake_toggles = 0;
+    uint32_t braking_ms = 0;
 
     void power(bool on) override
     {
@@ -102,9 +105,19 @@ class Board : public vdm::MotorPort
     {
         if (enabled >= 0) {
             coast_ch = enabled;
-            coast_left = 2;
+            coast_left = braking ? 0 : 2; /* a braked motor stands still */
         }
         enabled = -1;
+        braking = false;
+    }
+    /* direction change under load: braking (the motor stops, no pulses) */
+    void setDirection(vdm::Dir d) override
+    {
+        if (enabled >= 0) {
+            braking = true;
+            brake_toggles++;
+        }
+        dir = d;
     }
 
     bool atEnd(const Valve &s) const
@@ -145,6 +158,10 @@ class Board : public vdm::MotorPort
             return 0;
         }
         Valve &s = v[enabled];
+        if (braking) {
+            braking_ms++;
+            return s.end_ma10;
+        }
         if (!psu || !s.connected) {
             if (psu && s.noise_pulses && (now % 3) == 0) {
                 (*pulses)++;

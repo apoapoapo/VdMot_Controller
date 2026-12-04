@@ -571,6 +571,28 @@ static void test_early_endstop_is_checked_again(void)
     TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.board.v[0].x);
 }
 
+static void test_brake_modes_keep_the_position(void)
+{
+    const uint8_t modes[] = {VDM_BRAKE_REVERSE, VDM_BRAKE_ALTERNATE};
+    for (uint8_t mode : modes) {
+        Rig r;
+        vdm_motor_params_t mp = vdm_motor_params_default;
+        mp.brake_mode = mode;
+        mp.brake_ms = 15;
+        r.vm.setMotorParams(mp);
+        r.vm.setTarget(0, 500);
+        TEST_ASSERT_TRUE(r.settle());
+        uint32_t toggles = r.board.brake_toggles;
+        for (int i = 0; i < 10; i++) {
+            r.vm.setTarget(0, i % 2 ? 500 : 520);
+            TEST_ASSERT_TRUE(r.settle());
+        }
+        TEST_ASSERT_TRUE(r.board.brake_toggles >= toggles + 10);
+        assertPositionMatches(r, 0, 4);
+        TEST_ASSERT_EQUAL_UINT32(0, r.board.violations);
+    }
+}
+
 static void test_working_range_from_calibration(void)
 {
     Rig r;
@@ -724,6 +746,7 @@ int main(void)
     RUN_TEST(test_requested_reference_reports_the_drift);
     RUN_TEST(test_reference_from_near_closed_opens_first);
     RUN_TEST(test_early_endstop_is_checked_again);
+    RUN_TEST(test_brake_modes_keep_the_position);
     RUN_TEST(test_working_range_from_calibration);
     RUN_TEST(test_reference_with_working_range_goes_up);
     RUN_TEST(test_disable_and_psu_off);

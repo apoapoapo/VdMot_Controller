@@ -744,6 +744,9 @@ void ValveManager::beginRun(uint32_t now_ms)
     p.endstop_abs_ma10 = static_cast<uint16_t>(motor_params_.endstop_abs_ma * 10u);
     p.inrush_blank_ms = motor_params_.inrush_blank_ms;
     p.start_ignore_ms = kStartIgnoreMs;
+    p.dir = job_dir_;
+    p.brake_mode = motor_params_.brake_mode;
+    p.brake_ms = motor_params_.brake_ms;
     p.opencircuit_ma10 = motor_params_.opencircuit_ma10;
     p.opencircuit_ms = motor_params_.opencircuit_ms;
     p.timeout_ms = job_ == Job::Detect ? kDetectTimeoutMs : motor_params_.move_timeout_s * 1000UL;

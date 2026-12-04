@@ -52,6 +52,11 @@ struct RunParams {
      * current passes the AC-coupled pulse detector as a false edge (measured:
      * closing at 7-8 ms and 10-11 ms, the first commutation from 19 ms) */
     uint16_t start_ignore_ms;
+    /* stopping at the target (vdm_brake_mode_t) and its duration; the
+     * direction of travel is needed for it */
+    Dir dir;
+    uint8_t brake_mode;
+    uint8_t brake_ms;
 };
 
 struct RunResult {
@@ -213,6 +218,10 @@ class MotorRun
     volatile uint8_t phase_ = kIdle;
     volatile bool abort_request_ = false;
     volatile bool target_hit_ = false;
+    /* braking after the target: ms left, direction currently applied */
+    volatile uint8_t brake_left_ms_ = 0;
+    volatile bool braking_ = false;
+    Dir brake_dir_ = Dir::Close;
     volatile uint32_t pulses_ = 0;
     volatile uint32_t last_pulse_ms_ = 0;
     volatile int32_t filtered_x16_ = 0; /* IIR state, 0.1 mA * 16 */
