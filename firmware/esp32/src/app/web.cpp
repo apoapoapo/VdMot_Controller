@@ -186,8 +186,10 @@ void handleIndex()
     if (!authorized()) {
         return;
     }
-    /* always the page of the running firmware, also after an update */
-    server.sendHeader("Cache-Control", "no-cache");
+    /* always the page of the running firmware, also after an update:
+     * "no-cache" alone let browsers show the old page from their
+     * back/forward cache */
+    server.sendHeader("Cache-Control", "no-store, must-revalidate");
     server.send_P(200, "text/html", kIndexHtml);
 }
 
