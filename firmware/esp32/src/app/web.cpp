@@ -1111,7 +1111,7 @@ void handleMotorParams()
     vdm_motor_params_t &m = c.motor;
     uint8_t buf[VDM_MOTOR_PARAMS_LEN];
     size_t n;
-    /* brake: optional, off by default */
+    /* brake: optional, the default if missing */
     m.brake_mode = vdm_motor_params_default.brake_mode;
     m.brake_ms = vdm_motor_params_default.brake_ms;
     if ((server.hasArg("brake_mode") && !argU8("brake_mode", m.brake_mode)) ||

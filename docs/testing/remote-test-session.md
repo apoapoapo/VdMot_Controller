@@ -82,7 +82,7 @@ Drift of a few pulses per hundred moves is expected; the stroke is about
 ### Brake modes (firmware 2.1)
 
 The motor parameters `brake_mode` (0 off, 1 alternate, 2 reverse, 3
-reverse until the motor stands) and
+reverse until the motor stands; default 3 / 40 ms) and
 `brake_ms` choose how the motor is stopped at the target (see
 `docs/protocol/stm32-esp32-link.md`, `SET_MOTOR_PARAMS`). To compare them,
 run the direction test (from 20 % 30 opening steps of 1 % to 50 %, from
@@ -90,7 +90,7 @@ run the direction test (from 20 % 30 opening steps of 1 % to 50 %, from
 and after) for every setting, e.g. off, alternate 20 ms, reverse 5 / 10 /
 20 ms. Set them with `POST /api/config/motor`: it needs all motor
 parameters, so take the current ones from `motor` in `/api/state` and
-change only the two fields; set `brake_mode=0` again when done. Record a
+change only the two fields; set `brake_mode=3`, `brake_ms=40` again when done. Record a
 few small moves per setting (`/api/capture`): the current during the
 braking shows whether reverse turns the motor back (edges after the
 current reversed).

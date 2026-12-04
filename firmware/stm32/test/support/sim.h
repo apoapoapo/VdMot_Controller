@@ -160,7 +160,7 @@ class Board : public vdm::MotorPort
         Valve &s = v[enabled];
         if (braking) {
             braking_ms++;
-            return s.end_ma10;
+            return psu && s.connected ? s.end_ma10 : 0;
         }
         if (!psu || !s.connected) {
             if (psu && s.noise_pulses && (now % 3) == 0) {

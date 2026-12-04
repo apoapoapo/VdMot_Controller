@@ -78,7 +78,8 @@ static void test_system_record_of_firmware_2_0_loads(void)
     TEST_ASSERT_TRUE(s.loadSystem(sd));
     TEST_ASSERT_EQUAL_UINT16(420, sd.sys.failsafe_pos);
     TEST_ASSERT_EQUAL_UINT8(3, sd.motor.max_calib_retries);
-    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_OFF, sd.motor.brake_mode);
+    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_REVERSE_ADAPTIVE, sd.motor.brake_mode); /* the default */
+    TEST_ASSERT_EQUAL_UINT8(40, sd.motor.brake_ms);
     TEST_ASSERT_EQUAL_HEX16(0x0033, sd.enabled_mask);
 }
 

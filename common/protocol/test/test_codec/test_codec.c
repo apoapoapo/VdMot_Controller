@@ -241,7 +241,8 @@ static void test_motor_params(void)
     TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_REVERSE, m2.brake_mode);
     TEST_ASSERT_EQUAL_UINT8(15, m2.brake_ms);
     TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_motor_params(buf, VDM_MOTOR_PARAMS_LEN_V1, &m2, &bad));
-    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_OFF, m2.brake_mode);
+    TEST_ASSERT_EQUAL_UINT8(VDM_BRAKE_REVERSE_ADAPTIVE, m2.brake_mode); /* the default */
+    TEST_ASSERT_EQUAL_UINT8(40, m2.brake_ms);
     buf[15] = VDM_BRAKE_LAST + 1;
     TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_motor_params(buf, n, &m2, &bad));
     TEST_ASSERT_EQUAL_UINT8(9, bad);

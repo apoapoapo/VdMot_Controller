@@ -188,6 +188,9 @@ static void test_capture_of_one_job(void)
     Rig r;
     TEST_ASSERT_FALSE(r.vm.armCapture(0)); /* no buffer */
     r.vm.setCaptureBuffer(&cap);
+    vdm_motor_params_t mp = vdm_motor_params_default;
+    mp.brake_mode = VDM_BRAKE_OFF; /* the simulated motor coasts two pulses */
+    r.vm.setMotorParams(mp);
     r.vm.setTarget(0, 500);
     TEST_ASSERT_TRUE(r.settle());
     vdm_evt_move_t e;
@@ -579,7 +582,8 @@ static void test_early_endstop_is_checked_again(void)
 
 static void test_brake_modes_keep_the_position(void)
 {
-    const uint8_t modes[] = {VDM_BRAKE_REVERSE, VDM_BRAKE_ALTERNATE, VDM_BRAKE_REVERSE_ADAPTIVE};
+    const uint8_t modes[] = {VDM_BRAKE_OFF, VDM_BRAKE_REVERSE, VDM_BRAKE_ALTERNATE,
+                             VDM_BRAKE_REVERSE_ADAPTIVE};
     for (uint8_t mode : modes) {
         Rig r;
         vdm_motor_params_t mp = vdm_motor_params_default;
@@ -593,7 +597,11 @@ static void test_brake_modes_keep_the_position(void)
             r.vm.setTarget(0, i % 2 ? 500 : 520);
             TEST_ASSERT_TRUE(r.settle());
         }
-        TEST_ASSERT_TRUE(r.board.brake_toggles >= toggles + 10);
+        if (mode == VDM_BRAKE_OFF) {
+            TEST_ASSERT_EQUAL_UINT32(toggles, r.board.brake_toggles);
+        } else {
+            TEST_ASSERT_TRUE(r.board.brake_toggles >= toggles + 10);
+        }
         assertPositionMatches(r, 0, 4);
         TEST_ASSERT_EQUAL_UINT32(0, r.board.violations);
     }
