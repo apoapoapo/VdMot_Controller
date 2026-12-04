@@ -424,8 +424,10 @@ cannot be driven back; edges in this time are ignored. `2` (reverse)
 drives the motor backwards for `brake_ms`; edges in this time are counted
 as coasting pulses of the old direction, so it must be short enough that
 the motor does not turn back. `3` (adaptive reverse) reverses until the
-motor stands: at least 5 ms, then it ends once no edge came for 3 typical
-pulse intervals (at least 8 ms), `brake_ms` at most. In both reverse modes
+motor stands: at least 20 ms, and once an edge came while braking it ends
+after no edge for 3 typical pulse intervals (at least 8 ms); `brake_ms` at
+most. Without an edge it brakes for `brake_ms`: the first edge after
+reversing can come ~30 ms late while the motor still runs (valve 6). In both reverse modes
 braking ends after the 5th edge (measured: 2-3 while the motor slows
 down; more mean it turns back). The intervals while braking alternate
 with the revolution pattern (e.g. 9.1 / 4.3 / 6.1 ms), so a shorter one

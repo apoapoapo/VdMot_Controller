@@ -132,9 +132,11 @@ class MotorRun
     static constexpr uint8_t kStartBlocks = 30;
     static constexpr uint8_t kEndBlocks = 40;
     static constexpr uint16_t kPlateauAfterMs = 1500;
-    /* adaptive reverse braking: at least this long, and it ends after no
-     * edge for 3 typical intervals, but not less than kBrakeQuietMinMs */
-    static constexpr uint16_t kBrakeMinMs = 5;
+    /* adaptive reverse braking: at least this long, and only after the
+     * first edge while braking it ends after no edge for 3 typical
+     * intervals, but not less than kBrakeQuietMinMs (measured on valve 6:
+     * the first edge after reversing up to ~30 ms late) */
+    static constexpr uint16_t kBrakeMinMs = 20;
     static constexpr uint16_t kBrakeQuietMinMs = 8;
     /* reverse braking ends after this many edges: the motor would turn back */
     static constexpr uint8_t kBrakeMaxEdges = 5;

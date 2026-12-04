@@ -192,6 +192,27 @@ static void test_adaptive_reverse_brake_ends_when_the_motor_stands(void)
     TEST_ASSERT_EQUAL_UINT32(3, r.coast_pulses);
 }
 
+static void test_adaptive_brake_waits_for_the_first_edge(void)
+{
+    RunParams p = params(100);
+    p.dir = vdm::Dir::Close;
+    p.brake_mode = VDM_BRAKE_REVERSE_ADAPTIVE;
+    p.brake_ms = 40;
+    uint32_t t0 = runToTarget(p);
+    int ms = 0;
+    for (; ms < 60 && motor.disables == 0; ms++) {
+        if (ms == 30) { /* first edge late, as measured on valve 6 */
+            TEST_ASSERT_EQUAL(0, motor.disables);
+            run->onPulse(t0 + 30000u);
+        }
+        run->onSample(400);
+    }
+    /* the quiet time would end it at 42 ms: the cap of 40 ms comes first */
+    TEST_ASSERT_INT_WITHIN(2, 41, ms);
+    finishCoast();
+    TEST_ASSERT_EQUAL_UINT32(101, run->result().pulses);
+}
+
 static void test_reverse_brake_stops_when_the_motor_turns_back(void)
 {
     RunParams p = params(100);
@@ -785,6 +806,7 @@ int main(void)
     RUN_TEST(test_brake_by_reversing);
     RUN_TEST(test_brake_by_alternating);
     RUN_TEST(test_adaptive_reverse_brake_ends_when_the_motor_stands);
+    RUN_TEST(test_adaptive_brake_waits_for_the_first_edge);
     RUN_TEST(test_reverse_brake_stops_when_the_motor_turns_back);
     RUN_TEST(test_pulse_interval_statistics_and_holdoff);
     RUN_TEST(test_holdoff_waits_for_the_average);

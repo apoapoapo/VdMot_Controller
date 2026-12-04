@@ -808,7 +808,10 @@ void MotorRun::onSample(int16_t current_ma10)
                 brake_dir_ = brake_dir_ == Dir::Open ? Dir::Close : Dir::Open;
                 port_.setDirection(brake_dir_);
             } else if (params_.brake_mode == VDM_BRAKE_REVERSE_ADAPTIVE &&
-                       brake_done_ms_ >= kBrakeMinMs) {
+                       brake_done_ms_ >= kBrakeMinMs && brake_edges_ > 0u) {
+                /* no edge yet: the first one can come late (or be lost in
+                 * the current step through the AC-coupled detector), the
+                 * motor still runs; brake on up to brake_ms */
                 uint32_t quiet = iv_avg_x8_ / 8u * 3u / 1000u;
                 if (quiet < kBrakeQuietMinMs) {
                     quiet = kBrakeQuietMinMs;
