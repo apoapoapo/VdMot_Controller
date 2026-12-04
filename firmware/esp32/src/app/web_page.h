@@ -223,8 +223,8 @@ const MOTF=[['endstop_factor_open','Endstop factor opening (×0.1)','Endstop whe
 ['move_timeout_s','Move timeout s','Longest single move; then the fault "timeout".'],
 ['min_stroke_counts','Minimum stroke pulses','A calibration with fewer pulses fails (HmIP-VdMot: about 3100–4400).'],
 ['max_calib_retries','Calibration retries','Retries after a failed calibration.'],
-['brake_mode','Brake at the target (test)','0 = off: the driver switches off and the motor runs out without current, so these pulses are not counted (measured: up to ~50 pulses per stop). 1 = alternate: the direction is toggled every 1 ms for the braking time (0 V on average, cannot turn the motor back). 2 = reverse: driven backwards for the braking time (stronger, may turn back if too long).'],
-['brake_ms','Braking time ms','1–100 ms; only with a brake mode.']];
+['brake_mode','Brake at the target (test)','0 = off: the driver switches off and the motor runs out without current, so these pulses are not counted (measured: up to ~50 pulses per stop). 1 = alternate: the direction is toggled every 1 ms for the braking time (0 V on average, cannot turn the motor back). 2 = reverse: driven backwards for the braking time (stronger, may turn back if too long). 3 = reverse until the motor stands (no edge for about 3 pulse intervals), the braking time is the maximum. Reverse stops at once when the pulses get faster again (turning back).'],
+['brake_ms','Braking time ms','1–100 ms; only with a brake mode (mode 3: the maximum).']];
 /* [key, label, type, help] */
 const FORMS={hvac:[['mode','Mode','sel:auto|heat|cool','auto: heat or cool from the supply temperature. heat / cool: only this one, the other pauses (e.g. set by Home Assistant from the heat pump).'],
 ['supply_source','Supply temperature','src','Default for all zones; a zone can use its own (Rooms & valves). Without one, zones never pause.'],

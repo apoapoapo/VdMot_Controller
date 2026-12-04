@@ -148,6 +148,72 @@ static void test_brake_by_alternating(void)
     TEST_ASSERT_EQUAL_UINT32(100, r.pulses);
 }
 
+/* runs to the target with a pulse every 4 ms (timed edges); returns the
+ * time of the last edge in us */
+static uint32_t runToTarget(const RunParams &p)
+{
+    TEST_ASSERT_TRUE(run->start(p));
+    uint32_t us = 0;
+    for (uint32_t ms = 1; ms <= 2000 && !run->done(); ms++) {
+        if (ms % 4 == 0 && motor.dir_changes == 0) {
+            run->onPulse(us = ms * 1000u);
+        }
+        run->onSample(200);
+        if (motor.dir_changes != 0) {
+            break;
+        }
+    }
+    return us;
+}
+
+static void test_adaptive_reverse_brake_ends_when_the_motor_stands(void)
+{
+    RunParams p = params(100);
+    p.dir = vdm::Dir::Open;
+    p.brake_mode = VDM_BRAKE_REVERSE_ADAPTIVE;
+    p.brake_ms = 60;
+    uint32_t us = runToTarget(p);
+    TEST_ASSERT_EQUAL(1, motor.dir_changes);
+    /* slowing down: edges after 8 and 10 ms (counted), then none */
+    uint32_t t0 = us;
+    int ms = 0;
+    for (; ms < 60 && motor.disables == 0; ms++) {
+        if (ms == 8 || ms == 18) {
+            run->onPulse(t0 + (uint32_t)ms * 1000u);
+        }
+        run->onSample(400);
+    }
+    /* quiet for 3 typical intervals (12 ms) after the last edge at 18 ms */
+    TEST_ASSERT_TRUE(motor.disables >= 1);
+    TEST_ASSERT_INT_WITHIN(2, 31, ms);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT32(102, r.pulses);
+    TEST_ASSERT_EQUAL_UINT32(2, r.coast_pulses);
+}
+
+static void test_reverse_brake_stops_when_the_motor_turns_back(void)
+{
+    RunParams p = params(100);
+    p.dir = vdm::Dir::Close;
+    p.brake_mode = VDM_BRAKE_REVERSE;
+    p.brake_ms = 60;
+    uint32_t t0 = runToTarget(p);
+    int ms = 0;
+    for (; ms < 60 && motor.disables == 0; ms++) {
+        /* 10 ms, then 5 ms: faster again, turning back */
+        if (ms == 10 || ms == 15) {
+            run->onPulse(t0 + (uint32_t)ms * 1000u);
+        }
+        run->onSample(400);
+    }
+    TEST_ASSERT_TRUE(motor.disables >= 1);
+    TEST_ASSERT_TRUE(ms <= 18);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT32(101, r.pulses); /* the edge after turning is not counted */
+}
+
 static void test_pulse_interval_statistics_and_holdoff(void)
 {
     TEST_ASSERT_TRUE(run->start(params()));
@@ -715,6 +781,8 @@ int main(void)
     RUN_TEST(test_target_reached_counts_coast_pulses);
     RUN_TEST(test_brake_by_reversing);
     RUN_TEST(test_brake_by_alternating);
+    RUN_TEST(test_adaptive_reverse_brake_ends_when_the_motor_stands);
+    RUN_TEST(test_reverse_brake_stops_when_the_motor_turns_back);
     RUN_TEST(test_pulse_interval_statistics_and_holdoff);
     RUN_TEST(test_holdoff_waits_for_the_average);
     RUN_TEST(test_capture_classes);

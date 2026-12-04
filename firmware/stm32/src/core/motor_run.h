@@ -132,6 +132,10 @@ class MotorRun
     static constexpr uint8_t kStartBlocks = 30;
     static constexpr uint8_t kEndBlocks = 40;
     static constexpr uint16_t kPlateauAfterMs = 1500;
+    /* adaptive reverse braking: at least this long, and it ends after no
+     * edge for 3 typical intervals, but not less than kBrakeQuietMinMs */
+    static constexpr uint16_t kBrakeMinMs = 5;
+    static constexpr uint16_t kBrakeQuietMinMs = 8;
     /* "on the plateau": within this many percent of it */
     static constexpr uint8_t kPlateauPct = 5;
     /* knee of the force rise at the end: a flat line followed by a straight
@@ -221,6 +225,9 @@ class MotorRun
     /* braking after the target: ms left, direction currently applied */
     volatile uint8_t brake_left_ms_ = 0;
     volatile bool braking_ = false;
+    uint16_t brake_done_ms_ = 0;  /* ms braked so far */
+    uint16_t brake_quiet_ms_ = 0; /* ms since the last edge while braking */
+    uint32_t brake_last_iv_ = 0;  /* last pulse interval while braking, us */
     Dir brake_dir_ = Dir::Close;
     volatile uint32_t pulses_ = 0;
     volatile uint32_t last_pulse_ms_ = 0;

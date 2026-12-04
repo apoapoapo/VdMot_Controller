@@ -579,7 +579,7 @@ static void test_early_endstop_is_checked_again(void)
 
 static void test_brake_modes_keep_the_position(void)
 {
-    const uint8_t modes[] = {VDM_BRAKE_REVERSE, VDM_BRAKE_ALTERNATE};
+    const uint8_t modes[] = {VDM_BRAKE_REVERSE, VDM_BRAKE_ALTERNATE, VDM_BRAKE_REVERSE_ADAPTIVE};
     for (uint8_t mode : modes) {
         Rig r;
         vdm_motor_params_t mp = vdm_motor_params_default;

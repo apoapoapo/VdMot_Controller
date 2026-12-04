@@ -291,8 +291,11 @@ typedef enum {
     VDM_BRAKE_OFF = 0,       /* switch off, the motor runs out */
     VDM_BRAKE_ALTERNATE = 1, /* driver on, direction toggled every 1 ms: 0 V on average */
     VDM_BRAKE_REVERSE = 2,   /* driver on, direction reversed for brake_ms */
+    /* reversed until the motor stands (no edge for about 3 pulse intervals,
+     * at least 5 ms), brake_ms at most */
+    VDM_BRAKE_REVERSE_ADAPTIVE = 3,
 } vdm_brake_mode_t;
-#define VDM_BRAKE_LAST VDM_BRAKE_REVERSE
+#define VDM_BRAKE_LAST VDM_BRAKE_REVERSE_ADAPTIVE
 
 typedef struct {
     uint8_t channel;

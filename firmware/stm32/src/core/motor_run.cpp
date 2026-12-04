@@ -302,6 +302,21 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         captureEdge(raw, VDM_EDGE_IGNORED, resync_before);
         return;
     }
+    if (braking_ && pulses_ > 0 && timed) {
+        /* reversed: the motor slows down, the intervals grow. A shorter one
+         * means it turns back: stop braking and do not count it. */
+        uint32_t iv = now_us - last_us_;
+        if (brake_last_iv_ != 0u && iv * 10u < brake_last_iv_ * 8u) {
+            brake_left_ms_ = 0;
+            if (rejected_ < 0xFFFFu) {
+                rejected_++;
+            }
+            captureEdge(raw, VDM_EDGE_COAST_IGNORED, resync_before);
+            return;
+        }
+        brake_last_iv_ = iv;
+        brake_quiet_ms_ = 0;
+    }
     if (pulses_ > 0 && timed && driven && pat_lock_) {
         if (patternEdge(now_us, raw, resync_before)) {
             sp_n_ = 0;
@@ -748,6 +763,9 @@ void MotorRun::countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t 
                 brake_dir_ = params_.dir == Dir::Open ? Dir::Close : Dir::Open;
                 port_.setDirection(brake_dir_);
                 brake_left_ms_ = params_.brake_ms;
+                brake_done_ms_ = 0;
+                brake_quiet_ms_ = 0;
+                brake_last_iv_ = 0;
                 braking_ = true;
             }
             target_hit_ = true;
@@ -788,9 +806,20 @@ void MotorRun::onSample(int16_t current_ma10)
     if (target_hit_) {
         if (braking_ && brake_left_ms_ > 0) {
             brake_left_ms_ = static_cast<uint8_t>(brake_left_ms_ - 1u);
+            brake_done_ms_++;
+            brake_quiet_ms_++;
             if (params_.brake_mode == VDM_BRAKE_ALTERNATE) {
                 brake_dir_ = brake_dir_ == Dir::Open ? Dir::Close : Dir::Open;
                 port_.setDirection(brake_dir_);
+            } else if (params_.brake_mode == VDM_BRAKE_REVERSE_ADAPTIVE &&
+                       brake_done_ms_ >= kBrakeMinMs) {
+                uint32_t quiet = iv_avg_x8_ / 8u * 3u / 1000u;
+                if (quiet < kBrakeQuietMinMs) {
+                    quiet = kBrakeQuietMinMs;
+                }
+                if (brake_quiet_ms_ >= quiet) {
+                    brake_left_ms_ = 0; /* stands: switch off on the next sample */
+                }
             }
             return;
         }

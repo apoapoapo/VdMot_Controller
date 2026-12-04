@@ -81,7 +81,8 @@ Drift of a few pulses per hundred moves is expected; the stroke is about
 
 ### Brake modes (firmware 2.1)
 
-The motor parameters `brake_mode` (0 off, 1 alternate, 2 reverse) and
+The motor parameters `brake_mode` (0 off, 1 alternate, 2 reverse, 3
+reverse until the motor stands) and
 `brake_ms` choose how the motor is stopped at the target (see
 `docs/protocol/stm32-esp32-link.md`, `SET_MOTOR_PARAMS`). To compare them,
 run the direction test (from 20 % 30 opening steps of 1 % to 50 %, from
