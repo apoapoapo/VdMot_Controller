@@ -42,6 +42,10 @@ struct Valve {
     int16_t free_ma10 = 140;
     double ramp_bottom = 0; /* 0: no force rise, a sharp endstop */
     int16_t ramp_end_ma10 = 400;
+    /* measured: the first commutation from standstill comes after about
+     * 19 ms; closing, the switch-on step gives a false edge at 8 ms */
+    uint32_t spinup_ms = 18;
+    bool start_glitch = true;
 };
 
 class Board : public vdm::MotorPort
@@ -160,6 +164,12 @@ class Board : public vdm::MotorPort
             }
             if (now - enabled_ms < 80) {
                 i = 900; /* inrush */
+            }
+            if (s.start_glitch && dir == vdm::Dir::Close && now - enabled_ms == 8) {
+                (*pulses)++; /* false edge of the pulse detector */
+            }
+            if (now - enabled_ms < s.spinup_ms) {
+                return dir == vdm::Dir::Open ? i : static_cast<int16_t>(-i);
             }
             acc += s.pulses_per_ms;
             while (acc >= 1.0) {

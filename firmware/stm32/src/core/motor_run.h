@@ -48,6 +48,10 @@ struct RunParams {
     uint16_t opencircuit_ma10;
     uint16_t opencircuit_ms;
     uint32_t timeout_ms;
+    /* edges this long after switching on are ignored: the step of the motor
+     * current passes the AC-coupled pulse detector as a false edge (measured:
+     * closing at 7-8 ms and 10-11 ms, the first commutation from 19 ms) */
+    uint16_t start_ignore_ms;
 };
 
 struct RunResult {
@@ -67,7 +71,7 @@ struct RunResult {
     uint16_t iv_short;                    /* below 1/2 of the running average: extra pulse? */
     uint16_t iv_long;                     /* above 1.6 times the running average: missed pulse? */
     uint16_t iv_hist[VDM_MOVE_HIST_BINS]; /* see vdm_evt_move_t */
-    uint16_t rejected;                    /* edges ignored by the holdoff, not in `pulses` */
+    uint16_t rejected;                    /* edges ignored (holdoff, start), not in `pulses` */
     uint16_t inserted; /* missed pulses added (interval about twice the typical one) */
     uint16_t resync;   /* typical interval re-learned (it was off by a factor of ~2) */
     /* edges judged against the revolution pattern (0: it never locked) */

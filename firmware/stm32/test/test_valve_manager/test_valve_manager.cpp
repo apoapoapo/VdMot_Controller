@@ -107,6 +107,22 @@ static void test_random_moves_do_not_drift(void)
     TEST_ASSERT_TRUE(r.vm.persist(0).moves_total >= 140);
 }
 
+static void test_small_moves_do_not_drift(void)
+{
+    /* many short moves up and down: the false edge at switching on must not
+     * add up (measured: 1-2 pulses per closing move) */
+    Rig r;
+    r.vm.setTarget(0, 100);
+    TEST_ASSERT_TRUE(r.settle());
+    for (int i = 0; i < 40; i++) {
+        r.vm.setTarget(0, 110);
+        TEST_ASSERT_TRUE(r.settle());
+        r.vm.setTarget(0, 100);
+        TEST_ASSERT_TRUE(r.settle());
+    }
+    assertPositionMatches(r, 0, 6);
+}
+
 static void test_endpoints_run_into_endstop(void)
 {
     Rig r;
@@ -195,10 +211,13 @@ static void test_capture_of_one_job(void)
     TEST_ASSERT_EQUAL_UINT8(VDM_RUN_TARGET, ci.run[0].end);
     TEST_ASSERT_EQUAL_UINT16(from, ci.run[0].from);
     TEST_ASSERT_EQUAL_UINT16(st(r, 0).actual, ci.run[0].to);
-    /* the simulation gives no extra edges: every edge is a pulse */
-    TEST_ASSERT_EQUAL_UINT16(e.pulses + e.coast_pulses, ci.edges);
+    /* the simulation gives one extra edge, the false one at switching on
+     * (closing): it is ignored, every other edge is a pulse */
+    TEST_ASSERT_EQUAL_UINT16(1, e.rejected);
+    TEST_ASSERT_EQUAL_UINT16(e.pulses + e.coast_pulses + 1u, ci.edges);
     TEST_ASSERT_UINT16_WITHIN(2, e.duration_ms / VDM_CAPTURE_SAMPLE_MS, ci.samples);
-    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[0]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_IGNORED, cap.cls[0]);
+    TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COUNTED, cap.cls[1]);
     TEST_ASSERT_EQUAL_UINT8(VDM_EDGE_COAST, cap.cls[ci.edges - 1u]);
 
     /* the next job of the channel is not recorded any more */
@@ -576,6 +595,7 @@ int main(void)
     RUN_TEST(test_calibration_ends_open_while_others_calibrate);
     RUN_TEST(test_valve_fully_open_at_boot);
     RUN_TEST(test_random_moves_do_not_drift);
+    RUN_TEST(test_small_moves_do_not_drift);
     RUN_TEST(test_endpoints_run_into_endstop);
     RUN_TEST(test_move_events);
     RUN_TEST(test_capture_of_one_job);

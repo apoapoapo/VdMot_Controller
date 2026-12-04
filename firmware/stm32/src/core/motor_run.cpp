@@ -282,6 +282,14 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
     edge_seen_ = true;
     last_edge_us_ = now_us;
     uint16_t resync_before = resync_;
+    if (p == kRunning && elapsed_ms_ < params_.start_ignore_ms) {
+        /* switch-on transient, not a commutation */
+        if (rejected_ < 0xFFFFu) {
+            rejected_++;
+        }
+        captureEdge(raw, VDM_EDGE_IGNORED, resync_before);
+        return;
+    }
     if (pulses_ > 0 && timed && driven && pat_lock_) {
         if (patternEdge(now_us, raw, resync_before)) {
             return;

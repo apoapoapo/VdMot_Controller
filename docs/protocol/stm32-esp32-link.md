@@ -583,6 +583,15 @@ profile, see below; `0xFFFF` if the run was too short), `iv_hist` 11 × u16
 and the requested pulses are those of the reported run, also within a
 calibration.
 
+Start blanking (firmware 2.1): edges in the first 15 ms after switching
+on are ignored (counted in `rejected`, class `1` in a capture). The step
+of the motor current passes the AC-coupled pulse detector (RC low-pass,
+coupling capacitor, comparator; the STM32 only sees its output) as a false
+edge: measured on closing moves at 7–8 ms and sometimes 10–11 ms, while
+the first commutation from standstill comes after 19–25 ms in both
+directions. Counted, they made every closing move 1–2 pulses short, which
+added up over many small moves (the valve wandered towards open).
+
 Pulse holdoff (firmware 2.1): once the average pulse interval of a run is
 known (after 8 intervals), an edge that comes less than half the average
 interval after the last counted pulse is ignored. While closing against
