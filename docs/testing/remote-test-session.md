@@ -7,24 +7,16 @@ standard test procedures.
 
 ## Setup
 
-- The boards are only reachable from the maintainer's local network. A
-  cloud session reaches them through a folder on the maintainer's computer
-  that is shared with Remote Control (Claude desktop app: Settings → Claude
-  Code → Remote Control). The session lists it with `list_computer_folders`
-  and attaches it with `request_computer_folder`; commands (e.g. `curl`)
-  then run on that computer.
-- The shared folder holds a file `vdmot.env` with the addresses and the
-  web login, e.g.:
-
-  ```sh
-  VDMOT_BOARDS="eg=192.168.1.50 dg=192.168.1.51"
-  VDMOT_USER=admin
-  VDMOT_PWD=...
-  ```
-
-  Credentials are never pasted into the chat and never printed: read them
-  with `source vdmot.env` (or a `.netrc` file and `curl --netrc-file`) and
-  do not echo them. Without a web user configured, no login is needed.
+- The boards are only reachable from the maintainer's local network. The
+  maintainer gives the session access to it, e.g. through a local domain
+  or a computer attached with Remote Control (Claude desktop app: Settings
+  → Claude Code → Remote Control; the session uses `list_computer_folders`
+  and `request_computer_folder`, and commands such as `curl` then run on
+  that computer). The addresses of the boards are given in the prompt.
+- The web interface has no login on these boards. If one is configured
+  later, the credentials go into a file the session reads (e.g. a
+  `.netrc` for `curl --netrc-file`); they are never pasted into the chat
+  or printed.
 - Firmware: branch `claude/brave-brown-fzaxm7`. The version installed on a
   board is in `/api/health` and `/api/state`. Flashing is done by the
   maintainer unless they ask otherwise.
@@ -42,7 +34,7 @@ standard test procedures.
 
 ## API calls used for tests
 
-All requests: `curl -s -u "$VDMOT_USER:$VDMOT_PWD" http://<board>/...`.
+All requests: `curl -s http://<board>/...`.
 POST parameters are form fields (`-d ch=3 -d endstop=close`). Responses of
 commands are `{"ok":true}` or `{"ok":false,"error":"..."}`; `ok` only means
 the command was queued.
