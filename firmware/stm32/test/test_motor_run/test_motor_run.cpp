@@ -336,6 +336,57 @@ static void test_split_and_missing_edge_in_every_revolution(void)
     TEST_ASSERT_UINT32_WITHIN(12, 1200, r.pulses);
 }
 
+/* a short closing step of valve 6 (build 105): slow start, then six
+ * commutations per revolution with uneven intervals; returns the pulses */
+static uint32_t shortStep(uint32_t hint_us)
+{
+    static const uint32_t kStart[] = {18000, 9000, 14000, 7000, 11000, 5000, 10000,
+                                      6000,  9000, 4000,  9000, 5000,  9000};
+    static const uint32_t kRev[] = {4900, 3400, 3400, 4000, 4500, 2800};
+    RunParams p = params();
+    p.iv_hint_us = hint_us;
+    TEST_ASSERT_TRUE(run->start(p));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (uint32_t iv : kStart) {
+        us += iv;
+        run->onPulse(us);
+    }
+    for (int rev = 0; rev < 6; rev++) {
+        for (uint32_t iv : kRev) {
+            us += iv;
+            run->onPulse(us);
+        }
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    return run->result().pulses;
+}
+
+static void test_hint_caps_the_holdoff_in_short_steps(void)
+{
+    /* 1 + 13 + 36 edges */
+    uint32_t without = shortStep(0);
+    delete run;
+    run = new MotorRun(motor);
+    uint32_t with = shortStep(3800);
+    TEST_ASSERT_UINT32_WITHIN(1, 50, with);
+    TEST_ASSERT_TRUE(without + 8u <= with);
+}
+
+static void test_steady_interval_after_a_long_run(void)
+{
+    TEST_ASSERT_TRUE(run->start(params()));
+    for (uint32_t k = 0; k < 150; k++) {
+        run->onPulse(k * 4000u);
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    TEST_ASSERT_UINT32_WITHIN(100, 4000, run->result().iv_steady_us);
+}
+
 static void test_resync_after_slow_start(void)
 {
     /* the first intervals are twice as long (slow start): the typical
@@ -840,6 +891,8 @@ int main(void)
     RUN_TEST(test_resync_after_fast_start);
     RUN_TEST(test_missed_pulse_pattern);
     RUN_TEST(test_split_and_missing_edge_in_every_revolution);
+    RUN_TEST(test_hint_caps_the_holdoff_in_short_steps);
+    RUN_TEST(test_steady_interval_after_a_long_run);
     RUN_TEST(test_revolution_pattern);
     RUN_TEST(test_split_intervals_at_the_start);
     RUN_TEST(test_load_profile);

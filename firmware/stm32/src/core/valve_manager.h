@@ -205,6 +205,9 @@ class ValveManager
         bool want_reference = false;
         uint8_t ref_endstop = kRefNearer; /* vdm_ref_endstop_t of a requested run */
         bool ref_retried = false;         /* last reference run ended far too early */
+        /* typical pulse interval per direction (0 open, 1 close) from the
+         * last long run, 0 = none yet (RunParams::iv_hint_us) */
+        uint32_t iv_hint_us[2] = {0, 0};
         uint8_t blocked_cnt = 0;
         uint8_t calib_retries = 0;
         uint32_t retry_at_ms = 0;

@@ -749,6 +749,7 @@ void ValveManager::beginRun(uint32_t now_ms)
     p.dir = job_dir_;
     p.brake_mode = motor_params_.brake_mode;
     p.brake_ms = motor_params_.brake_ms;
+    p.iv_hint_us = c.iv_hint_us[open ? 0 : 1];
     p.opencircuit_ma10 = motor_params_.opencircuit_ma10;
     p.opencircuit_ms = motor_params_.opencircuit_ms;
     p.timeout_ms = job_ == Job::Detect ? kDetectTimeoutMs : motor_params_.move_timeout_s * 1000UL;
@@ -812,6 +813,9 @@ void ValveManager::tick(uint32_t now_ms)
         if (run_.done()) {
             RunResult r = run_.result();
             run_.release();
+            if (r.iv_steady_us != 0u) {
+                ch_[job_ch_].iv_hint_us[run_dir_ == Dir::Open ? 0 : 1] = r.iv_steady_us;
+            }
             onRunDone(r, now_ms);
         } else if (now_ms - last_live_ms_ >= kLiveEventMs) {
             last_live_ms_ = now_ms;

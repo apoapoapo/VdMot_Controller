@@ -57,6 +57,11 @@ struct RunParams {
     Dir dir;
     uint8_t brake_mode;
     uint8_t brake_ms;
+    /* typical pulse interval of this valve and direction from an earlier
+     * long run (RunResult::iv_steady_us), 0 = unknown. It caps the holdoff:
+     * a typical interval learned from the slow start of a short run would
+     * otherwise reject the short commutation intervals for the whole run. */
+    uint32_t iv_hint_us;
 };
 
 struct RunResult {
@@ -81,6 +86,9 @@ struct RunResult {
     uint16_t resync;   /* typical interval re-learned (it was off by a factor of ~2) */
     /* edges judged against the revolution pattern (0: it never locked) */
     uint16_t pattern_edges;
+    /* typical interval after kSteadyIntervals intervals (steady speed),
+     * 0 if the run was shorter; the hint for the next runs */
+    uint32_t iv_steady_us;
     /* load profile from 100 ms means of the filtered current, see
      * MotorRun::kBlockMs; kNone if the run was too short */
     uint16_t plateau_ma10;  /* running current: lowest median of three block means */
@@ -103,6 +111,9 @@ class MotorRun
     static constexpr uint8_t kIvSkip = 2;
     /* the pulse holdoff starts once the average interval is known */
     static constexpr uint8_t kHoldoffAfter = 8;
+    /* the holdoff uses at most kHintCapPct % of RunParams::iv_hint_us */
+    static constexpr uint8_t kHintCapPct = 125;
+    static constexpr uint16_t kSteadyIntervals = 100;
     /* split interval: a long interval followed by two short ones (each below
      * kSplitPct of it, together shorter than it) and a long one again. The
      * edge between the two short ones is an extra edge of the detector
@@ -257,6 +268,7 @@ class MotorRun
     uint32_t last_us_ = 0;
     uint32_t iv_seen_ = 0; /* intervals since the start */
     uint32_t iv_cnt_ = 0;  /* intervals in the statistics */
+    uint32_t iv_steady_ = 0;
     uint32_t iv_min_ = 0;
     uint32_t iv_max_ = 0;
     uint64_t iv_sum_ = 0;

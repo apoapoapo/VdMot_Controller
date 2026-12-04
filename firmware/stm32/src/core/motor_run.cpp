@@ -58,6 +58,7 @@ bool MotorRun::start(const RunParams &params)
     last_us_ = 0;
     iv_seen_ = 0;
     iv_cnt_ = 0;
+    iv_steady_ = 0;
     iv_min_ = 0;
     iv_max_ = 0;
     iv_sum_ = 0;
@@ -150,6 +151,7 @@ RunResult MotorRun::result() const
     r.peak_all_ma10 = peak_all_;
     r.coast_pulses = coast_pulses_;
     r.iv_count = iv_cnt_;
+    r.iv_steady_us = iv_steady_;
     r.iv_min_us = iv_min_;
     r.iv_max_us = iv_max_;
     r.iv_mean_us = iv_cnt_ ? static_cast<uint32_t>(iv_sum_ / iv_cnt_) : 0;
@@ -219,6 +221,9 @@ void MotorRun::intervalStats(uint32_t iv)
     }
     iv_sum_ += iv;
     iv_cnt_++;
+    if (iv_cnt_ == kSteadyIntervals) {
+        iv_steady_ = iv_avg_x8_ / 8u;
+    }
 }
 
 void MotorRun::histogram(uint32_t iv, uint32_t avg)
@@ -329,8 +334,17 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         /* holdoff: an edge less than half the usual interval after the last
          * counted pulse is not a new commutation. Under load (closing
          * against the valve spring) the back-EMF detector gives such extra
-         * edges; counting them shifts the position. */
-        if (checked && iv * 2u < avg) {
+         * edges; counting them shifts the position. The usual interval is
+         * capped by the hint: in a short closing step the average learned
+         * from the slow start stayed near twice the real one, and the
+         * shortest commutations of every revolution were ignored (measured:
+         * two of six edges per revolution). */
+        uint32_t hold = avg;
+        uint32_t cap = params_.iv_hint_us * kHintCapPct / 100u;
+        if (cap != 0u && hold > cap) {
+            hold = cap;
+        }
+        if (checked && iv * 2u < hold) {
             if (rejected_ < 0xFFFFu) {
                 rejected_++;
             }

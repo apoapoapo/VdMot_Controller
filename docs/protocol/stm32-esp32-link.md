@@ -676,6 +676,16 @@ edge for every fourth commutation while opening (intervals 0.8 / 1.6
 times the plain average) and counted 16 % fewer pulses while opening than
 while closing.
 
+The holdoff (an edge less than half the typical interval after the last
+counted one is ignored) uses at most 1.25 times the typical interval of
+the same valve and direction from the last run with at least 100
+intervals (kept in RAM, measured at the 100th interval, i.e. at steady
+speed). In short steps the typical interval is otherwise learned from the
+slow start and can stay near twice the real one; the shortest
+commutations of every revolution were then ignored (measured on one
+valve: two of six edges per revolution, about 12 pulses per 1 % step
+while closing).
+
 Re-sync of the typical interval (firmware 2.1): the edges after the first
 8 intervals are checked in windows of 16. If at least half of them were
 ignored by the holdoff, the typical interval is about twice the real one
