@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Direction test: one move against 30 steps of 1 % in each direction.
 
-Usage: VDMOT_URL=... direction_test.py <ch> <out.json> [repetitions]
+Usage: VDMOT_URL=... direction_test.py <ch> <out.json> [repetitions] [close|open]
 See docs/testing/results/2026-12-04-drift.md."""
 import sys,json,time; sys.path.insert(0, __import__('os').path.dirname(__file__))
 from drift_test import *
 ch=int(sys.argv[1]); out=sys.argv[2]; reps=int(sys.argv[3]) if len(sys.argv)>3 else 1; log=[]
+endstop=sys.argv[4] if len(sys.argv)>4 else "close"
 def ref(tag):
-    r,b=reference(ch,"close"); d=r['pulses']-r['target_pulses']; log.append({"step":tag,"drift":d,"runs":[r,b]})
+    r,b=reference(ch,endstop); d=r['pulses']-r['target_pulses']; log.append({"step":tag,"drift":d,"runs":[r,b]})
     print(f"{time.strftime('%H:%M:%S')} {tag:24} drift {d:+5} (ref {r['pulses']}/{r['target_pulses']} {r['ms']} ms, back {b['pulses']})",flush=True)
 def steps(d,n):
     runs=[]
@@ -28,4 +29,4 @@ try:
         steps(-10,30); ref(f"D 80->50 30 closes #{rep}")
 finally:
     post("/api/valvetest",action="end"); print("valve test ended",flush=True)
-    json.dump({"ch":ch,"steps":log},open(out,"w"),indent=1)
+    json.dump({"ch":ch,"endstop":endstop,"steps":log},open(out,"w"),indent=1)
