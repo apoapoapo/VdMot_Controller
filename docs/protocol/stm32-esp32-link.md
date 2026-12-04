@@ -366,8 +366,9 @@ firmware, or a valve with a sharp endstop and no free travel) the range is
 the full stroke and 0 % / 100 % run into the endstops. The values are
 taken only if they are between 1 % and 20 % (top) or 25 % (bottom) of the
 closing stroke. The STM32 stores them with the calibration (EEPROM channel
-record layout 2; a record of layout 1 does not load, so the channel is
-calibrated again after the update).
+record layout 2, since firmware 2.1 layout 3 with the typical pulse
+intervals; layouts 2 and 3 load, a record of layout 1 does not, so the
+channel is calibrated again after that update).
 
 #### `0x17 REFERENCE` (firmware 2.1)
 
@@ -681,7 +682,8 @@ counted one is ignored) uses at most 1.25 times the typical interval of
 the same valve and direction, learned from runs with at least 108
 intervals: the mean of the intervals 36 to 107 (12 revolutions at steady
 speed, only those that also enter the typical interval), averaged over
-runs (a new run counts one quarter); kept in RAM. In short steps the typical interval is otherwise learned from the
+runs (a new run counts one quarter); stored with the calibration of the
+channel (EEPROM, in steps of 50 µs), so it survives a reset. In short steps the typical interval is otherwise learned from the
 slow start and can stay near twice the real one; the shortest
 commutations of every revolution were then ignored (measured on one
 valve: two of six edges per revolution, about 12 pulses per 1 % step

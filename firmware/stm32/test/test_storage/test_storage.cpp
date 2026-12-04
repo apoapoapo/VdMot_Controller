@@ -1,3 +1,4 @@
+#include <cstring>
 #include <unity.h>
 
 #include "../support/fake_eeprom.h"
@@ -27,6 +28,8 @@ static ChannelPersist sampleChannel(uint32_t seed)
     p.calibrated = 1;
     p.top_counts = static_cast<uint16_t>(120 + seed);
     p.bottom_counts = static_cast<uint16_t>(210 + seed);
+    p.iv_hint_us[0] = static_cast<uint16_t>(3650 + 50 * seed);
+    p.iv_hint_us[1] = 3800;
     return p;
 }
 
@@ -132,7 +135,73 @@ static void test_roundtrip_all_records(void)
         TEST_ASSERT_EQUAL_UINT8(1, p.calibrated);
         TEST_ASSERT_EQUAL_UINT16(x.top_counts, p.top_counts);
         TEST_ASSERT_EQUAL_UINT16(x.bottom_counts, p.bottom_counts);
+        TEST_ASSERT_EQUAL_UINT32(x.moves_since_calib, p.moves_since_calib);
+        TEST_ASSERT_EQUAL_UINT16(x.iv_hint_us[0], p.iv_hint_us[0]);
+        TEST_ASSERT_EQUAL_UINT16(x.iv_hint_us[1], p.iv_hint_us[1]);
     }
+}
+
+static void test_channel_record_layout_2_loads(void)
+{
+    /* firmware up to 2.1: 32-bit hours and moves since calibration, no
+     * typical intervals */
+    FakeEeprom e;
+    uint8_t *r = &e.mem[0x100 + 0x100 + 2 * 0x40]; /* channel 2, copy A */
+    const uint8_t len = 26;
+    uint8_t p[len] = {};
+    p[0] = 0x10; /* open counts 0x2710 */
+    p[1] = 0x27;
+    p[2] = 0x10;
+    p[3] = 0x27;
+    p[8] = 0x01; /* hours 0x01000001: more than 24 bits */
+    p[11] = 0x01;
+    p[12] = 0x05; /* moves since calibration */
+    p[16] = 0x09;
+    p[20] = 1;
+    p[25] = 2;
+    r[0] = 0x56;
+    r[1] = 0x12;
+    r[2] = 1;
+    r[3] = len;
+    memcpy(&r[4], p, len);
+    uint16_t crc = vdm_crc16(r, 4u + len);
+    r[4 + len] = (uint8_t)crc;
+    r[5 + len] = (uint8_t)(crc >> 8);
+
+    Storage s(e);
+    ChannelPersist c;
+    TEST_ASSERT_TRUE(s.loadChannel(2, c));
+    TEST_ASSERT_EQUAL_UINT32(10000, c.open_counts);
+    TEST_ASSERT_EQUAL_UINT32(0x01000001u, c.calib_op_hours);
+    TEST_ASSERT_EQUAL_UINT32(5, c.moves_since_calib);
+    TEST_ASSERT_EQUAL_UINT32(9, c.moves_total);
+    TEST_ASSERT_EQUAL_UINT8(1, c.calibrated);
+    TEST_ASSERT_EQUAL_UINT16(0, c.iv_hint_us[0]);
+    TEST_ASSERT_EQUAL_UINT16(0, c.iv_hint_us[1]);
+}
+
+static void test_channel_fields_saturate(void)
+{
+    FakeEeprom e;
+    {
+        Storage s(e);
+        ChannelPersist c = sampleChannel(0);
+        c.calib_op_hours = 0x01000001u;
+        c.moves_since_calib = 0x02000000u;
+        c.iv_hint_us[0] = 3812;  /* rounded to 50 us */
+        c.iv_hint_us[1] = 20000; /* beyond 8 bits of 50 us: not kept */
+        s.saveChannel(0, c);
+        for (int i = 0; i < 10000 && !s.idle(); i++)
+            s.tick();
+    }
+    Storage s2(e);
+    ChannelPersist p;
+    TEST_ASSERT_TRUE(s2.loadChannel(0, p));
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFu, p.calib_op_hours);
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFu, p.moves_since_calib);
+    TEST_ASSERT_EQUAL_UINT32(123456, p.moves_total);
+    TEST_ASSERT_EQUAL_UINT16(3800, p.iv_hint_us[0]);
+    TEST_ASSERT_EQUAL_UINT16(0, p.iv_hint_us[1]);
 }
 
 static void test_newest_copy_wins_and_slots_alternate(void)
@@ -285,6 +354,8 @@ int main(void)
     RUN_TEST(test_empty_eeprom_has_no_records);
     RUN_TEST(test_system_record_of_firmware_2_0_loads);
     RUN_TEST(test_roundtrip_all_records);
+    RUN_TEST(test_channel_record_layout_2_loads);
+    RUN_TEST(test_channel_fields_saturate);
     RUN_TEST(test_newest_copy_wins_and_slots_alternate);
     RUN_TEST(test_power_loss_during_write_keeps_previous_copy);
     RUN_TEST(test_power_loss_in_multi_page_record);
