@@ -3,7 +3,7 @@
 """Does the stored holdoff hint survive an STM32 reset? Resets the STM32,
 waits until all valves stand, then makes only short closing steps from the
 open end (no long closing run that could learn the hint again) and
-captures the last ones. Brake mode 3 / 40 ms, reset to 0 afterwards.
+captures the last ones. Brake mode 3 / 40 ms (the default).
 
 Usage: VDMOT_URL=... reset_hint_test.py <ch> <out dir> [steps captured]"""
 import sys,time,json,os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,5 +50,5 @@ try:
         P(i+1,{k:m[k] for k in('from','to','pulses','coast','rejected','inserted','ms')})
 finally:
     try: post("/api/valvetest",action="end"); P("valve test ended")
-    finally: setmotor(brake_mode=0,brake_ms=20)
+    finally: setmotor(brake_mode=3,brake_ms=40)
     json.dump(log,open(f"{out}/moves.json","w"),indent=1)

@@ -25,5 +25,5 @@ try:
         print(i+1,{k:m[k] for k in('pulses','coast','rejected','inserted','ms','iv_short','iv_long')},flush=True)
 finally:
     post("/api/valvetest",action="end"); print("valve test ended",flush=True)
-    setmotor(brake_mode=0,brake_ms=20)
+    setmotor(brake_mode=3,brake_ms=40)
     json.dump(log,open(f"{out}/moves.json","w"),indent=1)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Short brake test: sets brake_mode/brake_ms, captures one step each way,
-10 opening and 10 closing steps of 1 % with reference runs, resets brake_mode=0.
+10 opening and 10 closing steps of 1 % with reference runs, restores the default brake (mode 3, 40 ms).
 
 Usage: VDMOT_URL=... brake_test.py <ch> <brake_mode> <brake_ms> <out dir> [delta n at%]"""
 import sys,json,time,os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,5 +44,5 @@ try:
     steps(-delta,nsteps); ref(f"after {nsteps} closes")
 finally:
     try: post("/api/valvetest",action="end"); P("valve test ended")
-    finally: setmotor(brake_mode=0,brake_ms=20)
+    finally: setmotor(brake_mode=3,brake_ms=40)
     json.dump({"ch":ch,"brake_mode":mode,"brake_ms":bms,"delta":delta,"nsteps":nsteps,"at":at,"steps":log},open(f"{out}/moves.json","w"),indent=1)

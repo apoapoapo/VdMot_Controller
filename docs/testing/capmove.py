@@ -24,4 +24,4 @@ try:
     r,_=reference(ch,"open"); print("ref open after: drift",r['pulses']-r['target_pulses'],"pulses",r['pulses'],"expected",r['target_pulses'],flush=True)
 finally:
     post("/api/valvetest",action="end"); print("valve test ended",flush=True)
-    setmotor(brake_mode=0,brake_ms=20)
+    setmotor(brake_mode=3,brake_ms=40)
