@@ -1,3 +1,4 @@
+#include <cmath>
 #include <unity.h>
 
 #include "core/motor_run.h"
@@ -368,6 +369,63 @@ static void test_load_profile(void)
     TEST_ASSERT_UINT32_WITHIN(30, r.pulses - pulses_at_rise, r.tail_pulses);
 }
 
+static void test_knee_on_a_wavy_plateau(void)
+{
+    /* measured: the running current wanders by +-0.4 mA, rises slowly
+     * (0.5 mA per 100 ms) at the knee, and one block may dip. The knee and
+     * the plateau must follow neither the dip nor the low points. */
+    vdm::RunParams p = params();
+    p.endstop_factor = 12;
+    TEST_ASSERT_TRUE(run->start(p));
+    uint32_t ms = 0;
+    uint32_t n = 0;
+    uint32_t pulses_at_rise = 0;
+    while (!run->done() && ms < 20000) {
+        ms++;
+        double wave = 4.0 * std::sin(ms * 2.0 * 3.14159265 / 1300.0);
+        double ma10 = 225.0 + wave;
+        if (ms >= 3000 && ms < 3100) {
+            ma10 -= 30.0; /* a dip of 3 mA for one block */
+        }
+        if (ms >= 6000) {
+            ma10 += (ms - 6000) / 20.0;
+        }
+        if (ms == 6000) {
+            pulses_at_rise = n;
+        }
+        if (ms % 4 == 0) {
+            run->onPulse(ms * 1000u);
+            n++;
+        }
+        run->onSample(static_cast<int16_t>(ma10));
+    }
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL(RunOutcome::Endstop, r.outcome);
+    TEST_ASSERT_UINT16_WITHIN(5, 221, r.plateau_ma10);
+    /* the wave shifts the knee a little: within 40 pulses (160 ms) */
+    TEST_ASSERT_UINT32_WITHIN(40, r.pulses - pulses_at_rise, r.tail_pulses);
+}
+
+static void test_no_knee_without_rise(void)
+{
+    /* a move that stops by counting on the plateau: nothing rises */
+    vdm::RunParams p = params();
+    p.target_pulses = 2000;
+    TEST_ASSERT_TRUE(run->start(p));
+    uint32_t ms = 0;
+    while (!run->done() && ms < 20000) {
+        ms++;
+        if (ms % 4 == 0) {
+            run->onPulse(ms * 1000u);
+        }
+        run->onSample(static_cast<int16_t>(225.0 + 4.0 * std::sin(ms * 2.0 * 3.14159265 / 1300.0)));
+    }
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT16(0, r.tail_pulses);
+}
+
 static void test_load_profile_short_run(void)
 {
     TEST_ASSERT_TRUE(run->start(params(50)));
@@ -568,6 +626,8 @@ int main(void)
     RUN_TEST(test_missed_pulse_pattern);
     RUN_TEST(test_revolution_pattern);
     RUN_TEST(test_load_profile);
+    RUN_TEST(test_knee_on_a_wavy_plateau);
+    RUN_TEST(test_no_knee_without_rise);
     RUN_TEST(test_load_profile_short_run);
     RUN_TEST(test_endstop_relative_threshold);
     RUN_TEST(test_endstop_negative_current);

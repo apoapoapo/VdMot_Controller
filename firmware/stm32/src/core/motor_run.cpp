@@ -87,6 +87,8 @@ bool MotorRun::start(const RunParams &params)
     st_n_ = 0;
     en_head_ = 0;
     en_n_ = 0;
+    en_end_p_ = 0;
+    med_n_ = 0;
 
     releaseFence();
     phase_ = kRunning;
@@ -517,20 +519,35 @@ void MotorRun::loadBlock(uint16_t filt)
     blk_n_ = 0;
     blk_low_ = false;
     /* only blocks with current flowing all the time */
-    if (!low && elapsed_ms_ > static_cast<uint32_t>(params_.inrush_blank_ms) + kPlateauAfterMs &&
-        m < plateau_) {
+    bool settled = elapsed_ms_ > static_cast<uint32_t>(params_.inrush_blank_ms) + kPlateauAfterMs;
+    /* median of the last three blocks: a single block with a dip does not
+     * lower the plateau (and with it the endstop threshold) */
+    med_[2] = med_[1];
+    med_[1] = med_[0];
+    med_[0] = low ? kNone : m;
+    if (med_n_ < 3u) {
+        med_n_++;
+    }
+    uint16_t a = med_[0], b = med_[1], c = med_[2];
+    uint16_t med = a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b));
+    if (settled && med_n_ >= 3u && med < plateau_) {
         /* the endstop threshold follows the running current of this run */
-        plateau_ = m;
-        setThreshold(m);
+        plateau_ = med;
+        setThreshold(med);
     }
     if (st_n_ < kStartBlocks) {
         st_ma_[st_n_] = m;
         st_p_[st_n_] = blk_start_pulses_;
         st_n_++;
     }
+    if (!settled) {
+        return; /* the knee is fitted past the free travel only */
+    }
     en_ma_[en_head_] = m;
     en_p_[en_head_] = blk_start_pulses_;
     en_head_ = static_cast<uint8_t>((en_head_ + 1u) % kEndBlocks);
+    uint32_t pn = pulses_;
+    en_end_p_ = pn > 0xFFFEu ? 0xFFFEu : static_cast<uint16_t>(pn);
     if (en_n_ < kEndBlocks) {
         en_n_++;
     }
@@ -557,17 +574,82 @@ void MotorRun::loadProfile(RunResult &r) const
             break;
         }
     }
-    /* newest block first; the end of a block is the start of the next */
-    uint32_t end_pulses = pulses_;
-    for (uint8_t k = 0; k < en_n_; k++) {
-        uint8_t i = static_cast<uint8_t>((en_head_ + kEndBlocks - 1u - k) % kEndBlocks);
-        if (en_ma_[i] <= hi) {
-            uint32_t t = r.pulses > end_pulses ? r.pulses - end_pulses : 0u;
-            r.tail_pulses = t > 0xFFFEu ? 0xFFFEu : static_cast<uint16_t>(t);
-            break;
-        }
-        end_pulses = en_p_[i];
+    uint32_t knee = kneePulses();
+    if (knee != kNone) {
+        uint32_t t = r.pulses > knee ? r.pulses - knee : 0u;
+        r.tail_pulses = t > 0xFFFEu ? 0xFFFEu : static_cast<uint16_t>(t);
+    } else if (en_n_ > 0) {
+        r.tail_pulses = 0; /* no rise at the end */
     }
+}
+
+uint32_t MotorRun::kneePulses() const
+{
+    if (en_n_ < 2u * kKneeFlatBlocks) {
+        return kNone;
+    }
+    /* block centres in pulses and means, oldest first */
+    float xs[kEndBlocks];
+    float ys[kEndBlocks];
+    uint8_t n = en_n_;
+    uint8_t first = static_cast<uint8_t>((en_head_ + kEndBlocks - n) % kEndBlocks);
+    for (uint8_t k = 0; k < n; k++) {
+        uint8_t i = static_cast<uint8_t>((first + k) % kEndBlocks);
+        uint8_t j = static_cast<uint8_t>((i + 1u) % kEndBlocks);
+        uint16_t end = k + 1u < n ? en_p_[j] : en_end_p_;
+        xs[k] = (static_cast<float>(en_p_[i]) + static_cast<float>(end)) * 0.5f;
+        ys[k] = static_cast<float>(en_ma_[i]);
+    }
+    float sy = 0.0f;
+    for (uint8_t k = 0; k < n; k++) {
+        sy += ys[k];
+    }
+    float best_sse = -1.0f;
+    float best_x0 = 0.0f;
+    float best_a = 0.0f;
+    float best_b = 0.0f;
+    float lo = xs[kKneeFlatBlocks - 1u];
+    float hi = xs[n - 2u];
+    for (float x0 = lo; x0 < hi; x0 += kKneeStepPulses) {
+        /* y = a + b * max(0, x - x0), least squares in a and b */
+        float sh = 0.0f, shh = 0.0f, shy = 0.0f;
+        for (uint8_t k = 0; k < n; k++) {
+            float h = xs[k] > x0 ? xs[k] - x0 : 0.0f;
+            sh += h;
+            shh += h * h;
+            shy += h * ys[k];
+        }
+        float det = static_cast<float>(n) * shh - sh * sh;
+        if (det <= 0.0f) {
+            continue;
+        }
+        float b = (static_cast<float>(n) * shy - sh * sy) / det;
+        float a = (sy - b * sh) / static_cast<float>(n);
+        float sse = 0.0f;
+        for (uint8_t k = 0; k < n; k++) {
+            float h = xs[k] > x0 ? xs[k] - x0 : 0.0f;
+            float e = ys[k] - a - b * h;
+            sse += e * e;
+        }
+        if (best_sse < 0.0f || sse < best_sse) {
+            best_sse = sse;
+            best_x0 = x0;
+            best_a = a;
+            best_b = b;
+        }
+    }
+    if (best_sse < 0.0f || best_b <= 0.0f) {
+        return kNone;
+    }
+    float rise = best_b * (xs[n - 1u] - best_x0);
+    float min_rise = best_a * static_cast<float>(kPlateauPct) / 100.0f;
+    if (min_rise < 2.0f) {
+        min_rise = 2.0f; /* 0.2 mA */
+    }
+    if (rise < min_rise) {
+        return kNone;
+    }
+    return static_cast<uint32_t>(best_x0 + 0.5f);
 }
 
 void MotorRun::captureEdge(uint32_t iv, uint8_t cls, uint16_t resync_before)

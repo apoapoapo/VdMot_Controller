@@ -629,15 +629,23 @@ pattern is learned again. Replayed captures of two valves: closing and
 opening strokes within 0.2 % of each other (before: up to 2.3 %).
 
 Load profile (firmware 2.1): the filtered |I| after the inrush blanking
-is averaged over blocks of 100 ms. `plateau_ma10` is the lowest block from
-1 s after the blanking on (the running current). `settle_pulses` is the
+is averaged over blocks of 100 ms. `plateau_ma10` is the lowest median of
+three consecutive blocks from 1.5 s after the blanking on (the running
+current); a single block with a dip does not lower it. `settle_pulses` is the
 pulse count at the start of the first block within 5 % of it: closing from
 the open end, the spindle first runs free (lower current) until it meets
 the valve pin; opening from the closed end, the load falls until the pin
-is released. `tail_pulses` counts the pulses from the end of the last
-block that was not more than 5 % above the plateau to the end of the run:
-the part of a closing stroke in which the force on the valve rises until
-the endstop threshold.
+is released. `tail_pulses` counts the pulses from the knee where the
+current starts to rise to the end of the run: the part of a closing stroke
+in which the force on the valve rises until the endstop threshold. The knee
+is found by fitting a flat line followed by a straight rise (least squares,
+knee scanned in steps of 4 pulses) to the means of the last 40 blocks over
+their position in pulses. The level before the knee is fitted locally, so
+the slow waviness of the running current (about ±0.4 mA) and the lowest
+block of the run do not shift it; replayed with added noise and waviness,
+the knee stays within ±30 pulses, where the earlier threshold crossing
+(last block within 5 % of the plateau) jumped by up to 700 pulses. Without
+a rise by 5 % at the end (a move that stops by counting) it is 0.
 
 An ESP that does not
 know the event ignores it.

@@ -74,9 +74,9 @@ struct RunResult {
     uint16_t pattern_edges;
     /* load profile from 100 ms means of the filtered current, see
      * MotorRun::kBlockMs; kNone if the run was too short */
-    uint16_t plateau_ma10;  /* running current: lowest mean from 1 s after the blanking */
+    uint16_t plateau_ma10;  /* running current: lowest median of three block means */
     uint16_t settle_pulses; /* pulses from the start until the current is on the plateau */
-    uint16_t tail_pulses;   /* pulses from the last mean on the plateau to the end */
+    uint16_t tail_pulses;   /* pulses from the knee where the current starts to rise to the end */
 };
 
 class MotorRun
@@ -104,8 +104,8 @@ class MotorRun
      * edge is checked against the same edge of the revolution before. */
     static constexpr uint8_t kPatternEdges = 6;
     /* load profile: means over blocks of kBlockMs; the first kStartBlocks
-     * and the last kEndBlocks are kept. The lowest block from kPlateauAfterMs
-     * after the inrush blanking on is the running current of the run; from
+     * and the last kEndBlocks are kept. The lowest median of three blocks from
+     * kPlateauAfterMs after the inrush blanking on is the running current of the run; from
      * then on the endstop threshold is relative to it instead of the
      * reference current (a valve's force rises gradually near the closing
      * endstop, so the threshold decides how far it is pressed). It starts
@@ -117,6 +117,17 @@ class MotorRun
     static constexpr uint16_t kPlateauAfterMs = 1500;
     /* "on the plateau": within this many percent of it */
     static constexpr uint8_t kPlateauPct = 5;
+    /* knee of the force rise at the end: a flat line followed by a straight
+     * rise (a hinge) is fitted by least squares to the block means of the
+     * last kEndBlocks over their position in pulses, the knee scanned in
+     * steps of kKneeStepPulses. The level before the knee is fitted locally,
+     * so it does not depend on the lowest block of the whole run, and the
+     * fit averages over all blocks instead of one crossing a threshold
+     * (captures replayed with added noise and waviness: within +-30 pulses,
+     * a threshold crossing up to 700). A knee needs kKneeFlatBlocks before it and a
+     * rise by kPlateauPct at the end. */
+    static constexpr uint8_t kKneeStepPulses = 4;
+    static constexpr uint8_t kKneeFlatBlocks = 3;
     static constexpr uint16_t kNone = 0xFFFFu;
 
     explicit MotorRun(MotorPort &port) : port_(port) {}
@@ -177,6 +188,8 @@ class MotorRun
     void patternUnlock();
     void loadBlock(uint16_t filt);
     void loadProfile(RunResult &r) const;
+    /* pulses at the knee of the force rise at the end, kNone without one */
+    uint32_t kneePulses() const;
 
     MotorPort &port_;
     RunParams params_{};
@@ -253,7 +266,10 @@ class MotorRun
     uint8_t en_head_ = 0;
     uint8_t en_n_ = 0;
     uint16_t en_ma_[kEndBlocks] = {};
-    uint16_t en_p_[kEndBlocks] = {};
+    uint16_t en_p_[kEndBlocks] = {}; /* pulses at the start of the block */
+    uint16_t en_end_p_ = 0;          /* pulses at the end of the newest block */
+    uint16_t med_[3] = {};           /* last block means, kNone with a gap */
+    uint8_t med_n_ = 0;
 };
 
 } // namespace vdm
