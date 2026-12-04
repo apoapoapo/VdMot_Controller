@@ -136,6 +136,8 @@ class MotorRun
      * edge for 3 typical intervals, but not less than kBrakeQuietMinMs */
     static constexpr uint16_t kBrakeMinMs = 5;
     static constexpr uint16_t kBrakeQuietMinMs = 8;
+    /* reverse braking ends after this many edges: the motor would turn back */
+    static constexpr uint8_t kBrakeMaxEdges = 5;
     /* "on the plateau": within this many percent of it */
     static constexpr uint8_t kPlateauPct = 5;
     /* knee of the force rise at the end: a flat line followed by a straight
@@ -227,7 +229,7 @@ class MotorRun
     volatile bool braking_ = false;
     uint16_t brake_done_ms_ = 0;  /* ms braked so far */
     uint16_t brake_quiet_ms_ = 0; /* ms since the last edge while braking */
-    uint32_t brake_last_iv_ = 0;  /* last pulse interval while braking, us */
+    uint8_t brake_edges_ = 0;     /* edges counted while braking */
     Dir brake_dir_ = Dir::Close;
     volatile uint32_t pulses_ = 0;
     volatile uint32_t last_pulse_ms_ = 0;

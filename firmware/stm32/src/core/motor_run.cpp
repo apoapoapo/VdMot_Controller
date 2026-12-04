@@ -302,20 +302,16 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         captureEdge(raw, VDM_EDGE_IGNORED, resync_before);
         return;
     }
-    if (braking_ && pulses_ > 0 && timed) {
-        /* reversed: the motor slows down, the intervals grow. A shorter one
-         * means it turns back: stop braking and do not count it. */
-        uint32_t iv = now_us - last_us_;
-        if (brake_last_iv_ != 0u && iv * 10u < brake_last_iv_ * 8u) {
-            brake_left_ms_ = 0;
-            if (rejected_ < 0xFFFFu) {
-                rejected_++;
-            }
-            captureEdge(raw, VDM_EDGE_COAST_IGNORED, resync_before);
-            return;
-        }
-        brake_last_iv_ = iv;
+    if (braking_) {
+        /* reversed, the motor slows down: 2-3 edges (measured). The
+         * intervals alternate with the revolution pattern, so a shorter one
+         * does not mean it turns back; more edges than kBrakeMaxEdges do:
+         * stop braking (this edge still counts, it is the old direction or
+         * the first of the new one). */
         brake_quiet_ms_ = 0;
+        if (++brake_edges_ >= kBrakeMaxEdges) {
+            brake_left_ms_ = 0;
+        }
     }
     if (pulses_ > 0 && timed && driven && pat_lock_) {
         if (patternEdge(now_us, raw, resync_before)) {
@@ -765,7 +761,7 @@ void MotorRun::countPulse(uint32_t now_us, bool driven, uint8_t phase, uint32_t 
                 brake_left_ms_ = params_.brake_ms;
                 brake_done_ms_ = 0;
                 brake_quiet_ms_ = 0;
-                brake_last_iv_ = 0;
+                brake_edges_ = 0;
                 braking_ = true;
             }
             target_hit_ = true;

@@ -426,8 +426,10 @@ as coasting pulses of the old direction, so it must be short enough that
 the motor does not turn back. `3` (adaptive reverse) reverses until the
 motor stands: at least 5 ms, then it ends once no edge came for 3 typical
 pulse intervals (at least 8 ms), `brake_ms` at most. In both reverse modes
-an interval shorter than 0.8 times the one before means the motor turns
-back: braking ends at once and that edge is not counted. The motor current
+braking ends after the 5th edge (measured: 2-3 while the motor slows
+down; more mean it turns back). The intervals while braking alternate
+with the revolution pattern (e.g. 9.1 / 4.3 / 6.1 ms), so a shorter one
+is no sign of turning back. The motor current
 is recorded during the braking. A body of 15 bytes (firmware 2.0, without the two fields) is
 accepted and means no braking; the STM32 also loads a stored configuration
 of firmware 2.0.
