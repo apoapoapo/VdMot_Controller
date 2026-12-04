@@ -59,6 +59,8 @@ bool MotorRun::start(const RunParams &params)
     iv_seen_ = 0;
     iv_cnt_ = 0;
     iv_steady_ = 0;
+    steady_sum_ = 0;
+    steady_n_ = 0;
     iv_min_ = 0;
     iv_max_ = 0;
     iv_sum_ = 0;
@@ -217,12 +219,18 @@ void MotorRun::intervalStats(uint32_t iv)
          * too long to be taken as a missed pulse) */
         if (iv_cnt_ < kHoldoffAfter || (iv * 10u <= avg * 14u && iv * 10u >= avg * 6u)) {
             iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
+            /* steady speed: plain mean of the same intervals over whole
+             * revolutions, after the start */
+            if (iv_cnt_ >= kSteadyFrom && iv_cnt_ < kSteadyTo) {
+                steady_sum_ += iv;
+                steady_n_++;
+            }
         }
     }
     iv_sum_ += iv;
     iv_cnt_++;
-    if (iv_cnt_ == kSteadyIntervals) {
-        iv_steady_ = iv_avg_x8_ / 8u;
+    if (iv_cnt_ == kSteadyTo && steady_n_ * 2u >= kSteadyTo - kSteadyFrom) {
+        iv_steady_ = steady_sum_ / steady_n_;
     }
 }
 

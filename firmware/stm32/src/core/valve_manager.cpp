@@ -814,7 +814,9 @@ void ValveManager::tick(uint32_t now_ms)
             RunResult r = run_.result();
             run_.release();
             if (r.iv_steady_us != 0u) {
-                ch_[job_ch_].iv_hint_us[run_dir_ == Dir::Open ? 0 : 1] = r.iv_steady_us;
+                /* averaged over runs: one odd run moves it by a quarter */
+                uint32_t &hint = ch_[job_ch_].iv_hint_us[run_dir_ == Dir::Open ? 0 : 1];
+                hint = hint == 0u ? r.iv_steady_us : (hint * 3u + r.iv_steady_us) / 4u;
             }
             onRunDone(r, now_ms);
         } else if (now_ms - last_live_ms_ >= kLiveEventMs) {
