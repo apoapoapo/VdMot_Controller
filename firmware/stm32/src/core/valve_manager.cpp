@@ -83,6 +83,7 @@ void ValveManager::setEnabledMask(uint16_t mask)
                 stop(static_cast<uint16_t>(1u << ch));
             }
             c.want_detect = c.want_calib = c.want_reference = false;
+            c.ref_endstop = kRefNearer;
             c.retry_armed = false;
         }
         markChanged(ch);
@@ -149,6 +150,18 @@ void ValveManager::calibrate(uint16_t mask)
     }
 }
 
+void ValveManager::reference(uint16_t mask, uint8_t endstop)
+{
+    for (uint8_t ch = 0; ch < kChannels; ch++) {
+        if (((mask >> ch) & 1u) && enabled(ch)) {
+            Channel &c = ch_[ch];
+            c.want_reference = true;
+            c.ref_endstop = endstop;
+            markChanged(ch);
+        }
+    }
+}
+
 void ValveManager::detect(uint16_t mask)
 {
     for (uint8_t ch = 0; ch < kChannels; ch++) {
@@ -167,6 +180,7 @@ void ValveManager::stop(uint16_t mask)
         }
         Channel &c = ch_[ch];
         c.want_detect = c.want_calib = c.want_reference = false;
+        c.ref_endstop = kRefNearer;
         if (step_ != Step::Idle && job_ch_ == ch) {
             if (step_ == Step::Running) {
                 run_.abort();
@@ -646,8 +660,13 @@ bool ValveManager::setupJob(uint8_t ch, Job job)
         break;
     case Job::Reference:
         /* to the open endstop: a hard stop, and the pin contact is at a
-         * known distance; without a working range to the nearer endstop */
-        job_dir_ = hasRange(c) || c.near_open ? Dir::Open : Dir::Close;
+         * known distance; without a working range to the nearer endstop.
+         * A requested reference run goes to the requested endstop. */
+        if (c.ref_endstop != kRefNearer) {
+            job_dir_ = c.ref_endstop == VDM_REF_OPEN ? Dir::Open : Dir::Close;
+        } else {
+            job_dir_ = hasRange(c) || c.near_open ? Dir::Open : Dir::Close;
+        }
         run_target_pulses_ = 0;
         break;
     case Job::Move:
@@ -721,6 +740,13 @@ void ValveManager::beginRun(uint32_t now_ms)
     run_start_target_ = c.target;
     run_dir_ = job_dir_;
     run_start_target_pulses_ = run_target_pulses_;
+    if (job_ == Job::Reference && c.pos_known && c.p.calibrated) {
+        /* reported as the expected count: the difference to the counted
+         * pulses is the drift of the position tracking */
+        run_start_target_pulses_ = job_dir_ == Dir::Open
+                                       ? ppmToPulses(kFull - c.pos_ppm, c.p.open_counts)
+                                       : ppmToPulses(c.pos_ppm, c.p.close_counts);
+    }
     last_live_ms_ = now_ms;
     captureRunStart();
     if (!run_.start(p)) {
@@ -992,6 +1018,7 @@ void ValveManager::finishReference(const RunResult &r)
     bool open = job_dir_ == Dir::Open;
     uint32_t stroke = open ? c.p.open_counts : c.p.close_counts;
     c.want_reference = false;
+    c.ref_endstop = kRefNearer;
     c.pos_known = true;
     c.pos_ppm = open ? kFull : 0;
     c.at_endstop = true;
@@ -1087,6 +1114,7 @@ bool ValveManager::finishCalibrationStep(const RunResult &r, uint32_t now_ms)
     c.fault = VDM_FAULT_NONE;
     c.want_calib = false;
     c.want_reference = false;
+    c.ref_endstop = kRefNearer;
     c.blocked_cnt = 0;
     c.pos_known = true;
     c.pos_ppm = kFull; /* ends at the open endstop */

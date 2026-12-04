@@ -126,6 +126,10 @@ class ValveManager
         return ch_[ch].target;
     }
     void calibrate(uint16_t mask);
+    /* Reference run to an endstop (vdm_ref_endstop_t), e.g. to check the
+     * position tracking: the EVT_MOVE of the run reports the expected
+     * pulses in `target_pulses`. Afterwards the valve returns to its target. */
+    void reference(uint16_t mask, uint8_t endstop);
     void detect(uint16_t mask);
     void stop(uint16_t mask);
 
@@ -172,6 +176,7 @@ class ValveManager
     void tick(uint32_t now_ms);
 
   private:
+    static constexpr uint8_t kRefNearer = 0xFF; /* no endstop requested */
     enum class Job : uint8_t { None, Detect, Calibrate, Reference, Move };
     enum class Step : uint8_t { Idle, PowerUp, Select, Running };
     enum class CalPhase : uint8_t { Home, Close, Open };
@@ -191,6 +196,7 @@ class ValveManager
         bool near_open = false;     /* position hint: closer to the open endstop */
         bool want_calib = false;
         bool want_reference = false;
+        uint8_t ref_endstop = kRefNearer; /* vdm_ref_endstop_t of a requested run */
         uint8_t blocked_cnt = 0;
         uint8_t calib_retries = 0;
         uint32_t retry_at_ms = 0;

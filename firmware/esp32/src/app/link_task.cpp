@@ -179,6 +179,9 @@ void execute(const Command &c)
     case CommandType::Calibrate:
         client->calibrate(c.value);
         break;
+    case CommandType::Reference:
+        client->reference(c.value, c.channel);
+        break;
     case CommandType::Detect:
         client->detect(c.value);
         break;

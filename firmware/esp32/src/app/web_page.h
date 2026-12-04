@@ -86,7 +86,9 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <div class=vtgrid><button class=vth id=vtclose>▼ Close<small>hold to move</small></button><button class=vth id=vtopen>▲ Open<small>hold to move</small></button></div>
 <div class=vtsteps><button onclick="vtStep(-50)">−5</button><button onclick="vtStep(-10)">−1</button><button onclick="vtStep(-5)">−0.5</button>
 <button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
-<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div></div>
+<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div>
+<div class="row" title="runs into the endstop, beyond 0 % / 100 %, and compares the pulses with the tracked position; then the valve returns to its position">Reference run: <button onclick="vtRef('close')">▼ to the closing endstop</button><button onclick="vtRef('open')">▲ to the open endstop</button></div>
+<p class="intro">The reference run shows the drift of the position tracking under “Runs” and in the log: counted pulses minus the pulses expected from the tracked position (negative: the valve was more closed than tracked when closing, more open when opening). Afterwards the position is set from the endstop.</p></div>
 <h2 style="margin-top:12px">Record a job</h2>
 <p class="intro">Records every pulse edge and the motor current of the next job of the selected valve (a calibration: all its runs; a move: one run), to analyse the pulse detection. Afterwards the ESP32 fetches the data from the STM32 (a few seconds); then it can be downloaded as CSV. Regulation is not interrupted.</p>
 <div class="row"><button onclick="capArm()">Record next job</button><button onclick="capOff()" id=capoffb disabled>Cancel</button><button onclick="capFetch()" id=capfb style="display:none">Fetch again</button><a id=capdl href="/api/capture.csv" style="display:none"><button>Download CSV</button></a></div>
@@ -256,6 +258,7 @@ catch(e){j={ok:false,error:c.signal.aborted?'no answer from the ESP32':'ESP32 no
 /* actions are sent url-encoded (the ESP32 web server does not handle empty multipart bodies) */
 async function post(path,body){const j=await req(path,{body:new URLSearchParams(body||undefined)});
 if(!j.ok)alert(j.error||'failed');else toast(DONE[path]||'Done');refresh();return j}
+function vtRef(e){const f=new FormData();f.append('ch',$('vtch').value);f.append('endstop',e);post('reference',f)}
 function act(a,ch){const f=new FormData();if(ch!==undefined)f.append('ch',ch);post(a,f)}
 function calibrate(ch){if(confirm(ch==='all'?'Calibrate all enabled valves? Each one runs fully open and closed, one after another (about 2 minutes per valve); calibrated valves wait fully open.'
 :`Calibrate valve ${ch+1}? It runs fully open and closed (about 2 minutes).`))act('calibrate',ch)}
@@ -508,7 +511,7 @@ return `<br>interval / typical: ${Math.round(h[4]*100/t)} % within 0.88–1.13`+
 async function loadMoves(ch){const r=await fetch('/api/moves?ch='+ch).catch(()=>null);if(!r||!r.ok||ch!==vtMovesCh)return;const j=await r.json();
 const ms=v=>(v/100).toFixed(1);
 $('vtmoves').innerHTML=j.moves.slice(0,12).map(m=>`<div class=mv><b>${new Date(Date.now()-m.age_s*1000).toLocaleTimeString()} ${m.open?'▲ open':'▼ close'}</b> ${JOBS[m.job]||m.job} · <b>${pct(m.from)} → ${pct(m.to)} %</b>${m.job===0?` (target ${pct(m.target)})`:''}
-<br>pulses <b>${m.pulses}</b> + ${m.coast}${m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA
+<br>pulses <b>${m.pulses}</b> + ${m.coast}${m.job===1?(m.target_pulses?` (expected ${m.target_pulses}, <b>drift ${m.pulses-m.target_pulses>0?'+':''}${m.pulses-m.target_pulses}</b>)`:' (to the endstop)'):m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA
 <br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span>${m.rejected?` (${m.rejected} ignored)`:''} · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span>${m.inserted?` (${m.inserted} added)`:''}${m.resync?` · <span class="warn">re-synced ${m.resync}×</span>`:''}${m.pattern?` · pattern ${m.pattern}`:''} · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span>${histTxt(m.hist)}${loadTxt(m)}</div>`).join('')||'No runs yet'}
 function loop(){refresh().finally(()=>setTimeout(loop,vtCh>=0?800:2000))}
 loadCfg().then(loop);

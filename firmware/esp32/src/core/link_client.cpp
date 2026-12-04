@@ -69,6 +69,13 @@ bool LinkClient::calibrate(uint16_t mask)
     return enqueueMask(VDM_MSG_CALIBRATE, mask);
 }
 
+bool LinkClient::reference(uint16_t mask, uint8_t endstop)
+{
+    uint8_t b[3];
+    size_t n = 0;
+    return vdm_enc_reference(mask, endstop, b, sizeof(b), &n) && enqueue(VDM_MSG_REFERENCE, b, n);
+}
+
 bool LinkClient::detect(uint16_t mask)
 {
     return enqueueMask(VDM_MSG_DETECT, mask);
@@ -522,6 +529,31 @@ void LinkClient::onConnected(uint32_t now_ms)
     }
 }
 
+void LinkClient::logReference(const vdm_evt_move_t &mv, uint32_t now_ms)
+{
+    char t[VDM_LOG_TEXT_MAX + 1];
+    const char *es = mv.open ? "open" : "closing";
+    int n;
+    if (mv.end != VDM_RUN_ENDSTOP) {
+        n = snprintf(t, sizeof(t), "valve %u reference run to the %s endstop did not end there",
+                     mv.channel + 1u, es);
+    } else if (mv.target_pulses == 0) {
+        n = snprintf(t, sizeof(t),
+                     "valve %u at the %s endstop after %lu pulses (position was unknown)",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses));
+    } else {
+        long drift = static_cast<long>(mv.pulses) - static_cast<long>(mv.target_pulses);
+        n = snprintf(t, sizeof(t),
+                     "valve %u at the %s endstop: %lu pulses, expected %lu, drift %+ld",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses),
+                     static_cast<unsigned long>(mv.target_pulses), drift);
+    }
+    if (n > 0) {
+        size_t len = static_cast<size_t>(n) < sizeof(t) ? static_cast<size_t>(n) : sizeof(t) - 1;
+        model_.addLog(now_ms, mv.end == VDM_RUN_ENDSTOP ? VDM_LOG_INFO : VDM_LOG_WARN, t, len);
+    }
+}
+
 void LinkClient::setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms)
 {
     static const char *const kNames[] = {"ok",           "unknown message", "bad length",
@@ -720,12 +752,14 @@ void LinkClient::onResponse(const vdm_frame_t &f, uint32_t now_ms)
         return;
     case VDM_MSG_SET_CHANNELS:
     case VDM_MSG_CALIBRATE:
+    case VDM_MSG_REFERENCE:
     case VDM_MSG_DETECT:
     case VDM_MSG_STOP:
     case VDM_MSG_SENSOR_SCAN:
     case VDM_MSG_RESET:
         if (status != VDM_OK) {
             const char *what = f.msg == VDM_MSG_CALIBRATE      ? "calibrate"
+                               : f.msg == VDM_MSG_REFERENCE    ? "reference"
                                : f.msg == VDM_MSG_DETECT       ? "detect"
                                : f.msg == VDM_MSG_STOP         ? "stop"
                                : f.msg == VDM_MSG_SET_CHANNELS ? "channels"
@@ -857,6 +891,9 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         vdm_evt_move_t mv;
         if (vdm_dec_evt_move(f.payload, f.len, &mv) == VDM_OK) {
             model_.addMove(now_ms, mv);
+            if (mv.job == VDM_JOB_REFERENCE) {
+                logReference(mv, now_ms);
+            }
             detail_fetch_ = static_cast<uint16_t>(detail_fetch_ | (1u << mv.channel));
         }
         return;

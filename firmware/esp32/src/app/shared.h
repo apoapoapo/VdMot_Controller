@@ -20,6 +20,7 @@ enum class CommandType : uint8_t {
     SetTarget,
     SetTargets, /* mask + targets[] */
     Calibrate,
+    Reference, /* value: mask, channel: vdm_ref_endstop_t */
     Detect,
     Stop,
     SetChannels,

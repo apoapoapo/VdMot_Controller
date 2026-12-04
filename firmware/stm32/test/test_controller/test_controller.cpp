@@ -393,6 +393,16 @@ static void test_disabled_channel_and_unknown_message(void)
     TEST_ASSERT_EQUAL_UINT8(VDM_ERR_CHANNEL, resp.at(0));
     TEST_ASSERT_EQUAL_UINT8(1, resp.at(1));
     TEST_ASSERT_EQUAL_UINT8(VDM_MODE_DISABLED, r.valveState(5).mode);
+    const uint8_t ref_off[] = {0x02, 0x00, VDM_REF_OPEN};
+    resp = r.request(VDM_MSG_REFERENCE, ref_off, sizeof(ref_off));
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_CHANNEL, resp.at(0));
+    TEST_ASSERT_EQUAL_UINT8(1, resp.at(1));
+    const uint8_t ref_bad[] = {0x01, 0x00, 7};
+    resp = r.request(VDM_MSG_REFERENCE, ref_bad, sizeof(ref_bad));
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_RANGE, resp.at(0));
+    TEST_ASSERT_EQUAL_UINT8(2, resp.at(1));
+    const uint8_t ref_ok[] = {0x01, 0x00, VDM_REF_CLOSE};
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, r.request(VDM_MSG_REFERENCE, ref_ok, sizeof(ref_ok)).at(0));
     resp = r.request(0x7E);
     TEST_ASSERT_EQUAL_UINT8(VDM_ERR_UNKNOWN_MSG, resp.at(0));
 }

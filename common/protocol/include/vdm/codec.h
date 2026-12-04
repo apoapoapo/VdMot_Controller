@@ -60,6 +60,11 @@ vdm_status_t vdm_dec_response(const uint8_t *p, size_t len, uint8_t *status, uin
 bool vdm_enc_mask(uint16_t mask, uint8_t *out, size_t cap, size_t *out_len);
 vdm_status_t vdm_dec_mask(const uint8_t *p, size_t len, uint16_t *mask);
 
+/* REFERENCE: u16 channel mask, u8 endstop (VDM_REF_CLOSE / VDM_REF_OPEN);
+ * the decoder returns VDM_ERR_RANGE for another endstop value */
+bool vdm_enc_reference(uint16_t mask, uint8_t endstop, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_reference(const uint8_t *p, size_t len, uint16_t *mask, uint8_t *endstop);
+
 /* u8 channel: GET_VALVE_DETAIL request */
 bool vdm_enc_channel(uint8_t channel, uint8_t *out, size_t cap, size_t *out_len);
 vdm_status_t vdm_dec_channel(const uint8_t *p, size_t len, uint8_t *channel);

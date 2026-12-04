@@ -68,6 +68,8 @@ class LinkClient
      * invalid) ------------------------------------------------------- */
     bool setTarget(uint8_t channel, uint16_t target);
     bool calibrate(uint16_t mask);
+    /* reference run to an endstop (vdm_ref_endstop_t); the drift is logged */
+    bool reference(uint16_t mask, uint8_t endstop);
     bool detect(uint16_t mask);
     bool stop(uint16_t mask);
     bool setChannels(uint16_t mask);
@@ -140,6 +142,7 @@ class LinkClient
     void captureStart();
     /* sets lastError() and writes it to the log */
     void setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms);
+    void logReference(const vdm_evt_move_t &mv, uint32_t now_ms);
 
     ByteSink &out_;
     vdm_rx_t rx_;

@@ -1402,6 +1402,19 @@ void webBegin()
     server.on("/api/capture", HTTP_POST, handleCapture);
     server.on("/api/capture.csv", HTTP_GET, handleCaptureCsv);
     server.on("/api/calibrate", HTTP_POST, [] { handleMaskCommand(CommandType::Calibrate); });
+    server.on("/api/reference", HTTP_POST, [] {
+        if (!authorized()) {
+            return;
+        }
+        uint16_t mask;
+        String es = server.arg("endstop");
+        if (!channelMask(mask) || (es != "open" && es != "close")) {
+            reply(false, "ch (0..11 or all) and endstop (open or close) required");
+            return;
+        }
+        uint8_t e = es == "open" ? VDM_REF_OPEN : VDM_REF_CLOSE;
+        reply(command(CommandType::Reference, mask, e), "queue full");
+    });
     server.on("/api/detect", HTTP_POST, [] { handleMaskCommand(CommandType::Detect); });
     server.on("/api/stop", HTTP_POST, [] { handleMaskCommand(CommandType::Stop); });
     server.on("/api/scan", HTTP_POST, [] { handleSimple(CommandType::SensorScan); });

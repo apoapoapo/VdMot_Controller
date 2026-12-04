@@ -463,6 +463,51 @@ static double mechFor(const sim::Valve &v, uint16_t permille)
     return lo + (hi - lo) * permille / 1000.0;
 }
 
+static bool popReference(Rig &r, vdm_evt_move_t &ref)
+{
+    vdm_evt_move_t e;
+    bool found = false;
+    while (r.vm.popMoveEvent(e)) {
+        if (e.job == VDM_JOB_REFERENCE) {
+            ref = e;
+            found = true;
+        }
+    }
+    return found;
+}
+
+static void test_requested_reference_reports_the_drift(void)
+{
+    Rig r;
+    r.vm.setTarget(0, 500);
+    TEST_ASSERT_TRUE(r.settle());
+    vdm_evt_move_t e;
+    while (r.vm.popMoveEvent(e)) {
+    }
+
+    /* the valve slipped 5 % towards closed without being counted */
+    r.board.v[0].x -= 0.05;
+    r.vm.reference(1u << 0, VDM_REF_CLOSE);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_TRUE(popReference(r, e));
+    TEST_ASSERT_EQUAL_UINT8(0, e.open);
+    TEST_ASSERT_EQUAL_UINT8(VDM_RUN_ENDSTOP, e.end);
+    TEST_ASSERT_UINT32_WITHIN(20, 2500, e.target_pulses); /* 50 % of 5000 */
+    TEST_ASSERT_INT32_WITHIN(20, -250, (int32_t)e.pulses - (int32_t)e.target_pulses);
+    /* back at the target, now with the right position */
+    assertPositionMatches(r, 0, 6);
+    TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.board.v[0].x);
+
+    /* to the open endstop without drift */
+    r.vm.reference(1u << 0, VDM_REF_OPEN);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_TRUE(popReference(r, e));
+    TEST_ASSERT_EQUAL_UINT8(1, e.open);
+    TEST_ASSERT_UINT32_WITHIN(20, 3000, e.target_pulses);
+    TEST_ASSERT_INT32_WITHIN(20, 0, (int32_t)e.pulses - (int32_t)e.target_pulses);
+    assertPositionMatches(r, 0, 6);
+}
+
 static void test_working_range_from_calibration(void)
 {
     Rig r;
@@ -613,6 +658,7 @@ int main(void)
     RUN_TEST(test_reference_goes_to_the_nearer_endstop);
     RUN_TEST(test_recalibration_after_moves);
     RUN_TEST(test_stop_aborts_and_keeps_position);
+    RUN_TEST(test_requested_reference_reports_the_drift);
     RUN_TEST(test_working_range_from_calibration);
     RUN_TEST(test_reference_with_working_range_goes_up);
     RUN_TEST(test_disable_and_psu_off);

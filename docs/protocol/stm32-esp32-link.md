@@ -369,6 +369,23 @@ closing stroke. The STM32 stores them with the calibration (EEPROM channel
 record layout 2; a record of layout 1 does not load, so the channel is
 calibrated again after the update).
 
+#### `0x17 REFERENCE` (firmware 2.1)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mask` | u16 | channels to run |
+| `endstop` | u8 | `0` closing endstop, `1` open endstop (other values: `ERR_RANGE`, detail 2) |
+
+A reference run on request, to check the position tracking: the valve runs
+into the given endstop, beyond 0 % / 100 % of the working range. Its
+`EVT_MOVE` (job `1`) carries in `target_pulses` the pulses the STM32
+expected to the endstop from its tracked position (`0` if the position was
+not known), so `pulses − target_pulses` is the drift: negative when closing
+means the valve was more closed than tracked, negative when opening that it
+was more open. The position is then set from the endstop and the valve
+returns to its target. Disabled channels give `ERR_CHANNEL`; the response
+`OK` only means "scheduled".
+
 #### `0x20 SET_MOTOR_PARAMS` / `0x21 GET_MOTOR_PARAMS`
 Shared by all channels. Fields:
 
@@ -566,7 +583,8 @@ u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),
 `1` endstop, `2` open circuit, `3` overcurrent, `4` timeout, `5` no pulses,
 `6` aborted), `from` u16 and `to` u16 (position before and after in 0.1 %,
 `0xFFFF` = unknown), `target` u16 (channel target at the start),
-`target_pulses` u32 (`0` = until the endstop), `pulses` u32 (counted while
+`target_pulses` u32 (`0` = until the endstop; reference run: the expected
+pulses, see `REFERENCE`), `pulses` u32 (counted while
 driven), `coast_pulses` u16 (counted after switching off), `duration_ms`
 u32, `mean_ma10` u16, `peak_ma10` u16, `iv_min_10us` u16, `iv_mean_10us`
 u16, `iv_max_10us` u16 (pulse intervals while driven, without the first

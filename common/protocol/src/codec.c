@@ -223,6 +223,30 @@ vdm_status_t vdm_dec_mask(const uint8_t *p, size_t len, uint16_t *mask)
     return (*mask & ~VDM_CHANNEL_MASK_ALL) ? VDM_ERR_CHANNEL : VDM_OK;
 }
 
+bool vdm_enc_reference(uint16_t mask, uint8_t endstop, uint8_t *out, size_t cap, size_t *out_len)
+{
+    if ((mask & ~VDM_CHANNEL_MASK_ALL) || endstop > VDM_REF_OPEN) {
+        return false;
+    }
+    wr_t w = WR_INIT(out, cap);
+    w_u16(&w, mask);
+    w_u8(&w, endstop);
+    return w_done(&w, out_len);
+}
+
+vdm_status_t vdm_dec_reference(const uint8_t *p, size_t len, uint16_t *mask, uint8_t *endstop)
+{
+    if (len != 3) {
+        return VDM_ERR_BAD_LEN;
+    }
+    vdm_status_t st = vdm_dec_mask(p, 2, mask);
+    if (st != VDM_OK) {
+        return st;
+    }
+    *endstop = p[2];
+    return (*endstop <= VDM_REF_OPEN) ? VDM_OK : VDM_ERR_RANGE;
+}
+
 bool vdm_enc_channel(uint8_t channel, uint8_t *out, size_t cap, size_t *out_len)
 {
     if (channel >= VDM_MAX_CHANNELS) {

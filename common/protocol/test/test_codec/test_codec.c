@@ -65,6 +65,20 @@ static void test_mask_channel_offset_u16(void)
     TEST_ASSERT_EQUAL(VDM_ERR_CHANNEL, vdm_dec_mask(hi, 2, &m));
     TEST_ASSERT_EQUAL(VDM_ERR_BAD_LEN, vdm_dec_mask(hi, 1, &m));
 
+    uint8_t es;
+    TEST_ASSERT_TRUE(vdm_enc_reference(0x0022, VDM_REF_OPEN, buf, sizeof(buf), &n));
+    TEST_ASSERT_EQUAL(3, n);
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_reference(buf, n, &m, &es));
+    TEST_ASSERT_EQUAL_HEX16(0x0022, m);
+    TEST_ASSERT_EQUAL_UINT8(VDM_REF_OPEN, es);
+    TEST_ASSERT_FALSE(vdm_enc_reference(0x0001, 2, buf, sizeof(buf), &n));
+    TEST_ASSERT_FALSE(vdm_enc_reference(0x1000, VDM_REF_CLOSE, buf, sizeof(buf), &n));
+    const uint8_t ref_bad[] = {0x01, 0x00, 0x02};
+    TEST_ASSERT_EQUAL(VDM_ERR_RANGE, vdm_dec_reference(ref_bad, 3, &m, &es));
+    const uint8_t ref_ch[] = {0x00, 0x10, 0x00};
+    TEST_ASSERT_EQUAL(VDM_ERR_CHANNEL, vdm_dec_reference(ref_ch, 3, &m, &es));
+    TEST_ASSERT_EQUAL(VDM_ERR_BAD_LEN, vdm_dec_reference(ref_ch, 2, &m, &es));
+
     uint8_t ch;
     TEST_ASSERT_TRUE(vdm_enc_channel(11, buf, sizeof(buf), &n));
     TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_channel(buf, n, &ch));

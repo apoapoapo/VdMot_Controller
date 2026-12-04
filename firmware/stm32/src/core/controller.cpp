@@ -453,6 +453,25 @@ size_t Controller::handleRequest(uint8_t msg, const uint8_t *p, size_t len, uint
         return ok(resp, cap);
     }
 
+    case VDM_MSG_REFERENCE: {
+        uint16_t mask;
+        uint8_t endstop;
+        st = vdm_dec_reference(p, len, &mask, &endstop);
+        if (st != VDM_OK) {
+            return error(resp, cap, st, st == VDM_ERR_RANGE ? 2 : 0);
+        }
+        uint16_t off = static_cast<uint16_t>(mask & ~valves_.enabledMask());
+        if (off != 0) {
+            uint8_t ch = 0;
+            while (!((off >> ch) & 1u)) {
+                ch++;
+            }
+            return error(resp, cap, VDM_ERR_CHANNEL, ch);
+        }
+        valves_.reference(mask, endstop);
+        return ok(resp, cap);
+    }
+
     case VDM_MSG_SET_CHANNELS: {
         uint16_t mask;
         st = vdm_dec_mask(p, len, &mask);

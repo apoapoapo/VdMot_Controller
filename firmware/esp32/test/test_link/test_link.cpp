@@ -550,6 +550,29 @@ static void test_unplug_and_replug_are_logged(void)
     TEST_ASSERT_TRUE(logHas(r, "valve 2 connected again"));
 }
 
+static void test_reference_run_logs_the_drift(void)
+{
+    Rig r;
+    r.client.setTarget(0, 500);
+    r.runMs(5u * 60u * 1000u);
+    TEST_ASSERT_UINT16_WITHIN(6, 500, r.m().valves[0].actual);
+    r.stm->board.v[0].x -= 0.05; /* slipped without being counted */
+    TEST_ASSERT_TRUE(r.client.reference(1u << 0, VDM_REF_CLOSE));
+    r.runMs(2u * 60u * 1000u);
+    TEST_ASSERT_TRUE(logHas(r, "valve 1 at the closing endstop"));
+    bool found = false;
+    for (uint8_t i = 0; i < r.m().log_count; i++) {
+        const char *d = strstr(r.m().log[i].text, "drift ");
+        if (d != nullptr) {
+            long drift = strtol(d + 6, nullptr, 10);
+            TEST_ASSERT_INT32_WITHIN(20, -250, drift); /* 5 % of the 5000-pulse close stroke */
+            found = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found);
+    TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.stm->board.v[0].x); /* back at the target */
+}
+
 static void test_suspend_for_update(void)
 {
     Rig r;
@@ -579,6 +602,7 @@ int main(void)
     RUN_TEST(test_pause_link_triggers_failsafe);
     RUN_TEST(test_failsafe_with_esp_restart_restores_targets);
     RUN_TEST(test_unplug_and_replug_are_logged);
+    RUN_TEST(test_reference_run_logs_the_drift);
     RUN_TEST(test_suspend_for_update);
     return UNITY_END();
 }

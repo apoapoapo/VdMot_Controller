@@ -57,6 +57,7 @@ typedef enum {
     VDM_MSG_SET_CHANNELS = 0x14,
     VDM_MSG_DETECT = 0x15,
     VDM_MSG_GET_VALVE_DETAIL = 0x16,
+    VDM_MSG_REFERENCE = 0x17,
     VDM_MSG_SET_MOTOR_PARAMS = 0x20,
     VDM_MSG_GET_MOTOR_PARAMS = 0x21,
     /* sensors */
@@ -189,6 +190,12 @@ typedef enum {
     VDM_JOB_DETECT = 3,
 } vdm_job_t;
 #define VDM_JOB_LAST VDM_JOB_DETECT
+
+/* REFERENCE: the endstop to run to */
+typedef enum {
+    VDM_REF_CLOSE = 0,
+    VDM_REF_OPEN = 1,
+} vdm_ref_endstop_t;
 
 /* EVT_MOVE: why the motor run ended */
 typedef enum {
@@ -369,15 +376,18 @@ typedef struct {
 
 typedef struct {
     uint8_t channel;
-    uint8_t job;            /* vdm_job_t */
-    uint8_t open;           /* 1 = opening, 0 = closing */
-    uint8_t end;            /* vdm_run_end_t */
-    uint16_t from;          /* position before, 0.1 %, VDM_POS_UNKNOWN */
-    uint16_t to;            /* position after, 0.1 %, VDM_POS_UNKNOWN */
-    uint16_t target;        /* channel target at the start, 0.1 % */
-    uint32_t target_pulses; /* 0 = until the endstop */
-    uint32_t pulses;        /* counted while driven */
-    uint16_t coast_pulses;  /* counted after switching off */
+    uint8_t job;     /* vdm_job_t */
+    uint8_t open;    /* 1 = opening, 0 = closing */
+    uint8_t end;     /* vdm_run_end_t */
+    uint16_t from;   /* position before, 0.1 %, VDM_POS_UNKNOWN */
+    uint16_t to;     /* position after, 0.1 %, VDM_POS_UNKNOWN */
+    uint16_t target; /* channel target at the start, 0.1 % */
+    /* 0 = until the endstop; reference run: the pulses expected to the
+     * endstop from the tracked position (0 if it was not known), so
+     * `pulses - target_pulses` is the drift of the position tracking */
+    uint32_t target_pulses;
+    uint32_t pulses;       /* counted while driven */
+    uint16_t coast_pulses; /* counted after switching off */
     uint32_t duration_ms;
     uint16_t mean_ma10;
     uint16_t peak_ma10;
