@@ -209,8 +209,11 @@ void MotorRun::intervalStats(uint32_t iv)
         iv_min_ = iv < iv_min_ ? iv : iv_min_;
         iv_max_ = iv > iv_max_ ? iv : iv_max_;
         /* typical interval: average over ~8 intervals, follows the speed;
-         * once it is known, intervals of a missed pulse do not count */
-        if (iv_cnt_ < kHoldoffAfter || iv * 10u <= avg * 14u) {
+         * once it is known, intervals of a missed pulse and short parts of
+         * a split interval do not count (a short part counted into the
+         * average lowers it, and the following double interval is then
+         * too long to be taken as a missed pulse) */
+        if (iv_cnt_ < kHoldoffAfter || (iv * 10u <= avg * 14u && iv * 10u >= avg * 6u)) {
             iv_avg_x8_ = iv_avg_x8_ - iv_avg_x8_ / 8u + iv;
         }
     }

@@ -668,7 +668,9 @@ them made the closing stroke longer than the opening one and shifted the
 position with every closing move.
 
 Missed pulses (firmware 2.1): the typical interval is the running average
-of the intervals up to 1.4 times itself. An interval of 1.6 to 2.6 times
+of the intervals from 0.6 to 1.4 times itself (a counted short part of a
+split interval would lower it, so that the following double interval of a
+missed edge was no longer counted as two). An interval of 1.6 to 2.6 times
 the typical one counts as two pulses (one was missed). One motor gave no
 edge for every fourth commutation while opening (intervals 0.8 / 1.6
 times the plain average) and counted 16 % fewer pulses while opening than

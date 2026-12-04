@@ -312,6 +312,30 @@ static void test_missed_pulse_pattern(void)
     TEST_ASSERT_EQUAL_UINT16(0, r.resync);
 }
 
+static void test_split_and_missing_edge_in_every_revolution(void)
+{
+    /* valve 2, build 103, closing: six commutations per revolution, one
+     * of them split (about 1.9 + 1.3 ms; the short part sometimes reaches
+     * half the typical interval) and one edge missing (7.8 ms) */
+    static const uint32_t kRev[] = {4400, 3700, 4200, 2000, 1200, 7800};
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (int rev = 0; rev < 200; rev++) {
+        for (uint32_t iv : kRev) {
+            us += iv;
+            run->onPulse(us);
+        }
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    /* 6 per revolution; before: about 5 once the short part had lowered
+     * the typical interval */
+    TEST_ASSERT_UINT32_WITHIN(12, 1200, r.pulses);
+}
+
 static void test_resync_after_slow_start(void)
 {
     /* the first intervals are twice as long (slow start): the typical
@@ -815,6 +839,7 @@ int main(void)
     RUN_TEST(test_resync_after_slow_start);
     RUN_TEST(test_resync_after_fast_start);
     RUN_TEST(test_missed_pulse_pattern);
+    RUN_TEST(test_split_and_missing_edge_in_every_revolution);
     RUN_TEST(test_revolution_pattern);
     RUN_TEST(test_split_intervals_at_the_start);
     RUN_TEST(test_load_profile);
