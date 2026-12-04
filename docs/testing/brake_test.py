@@ -3,10 +3,12 @@
 """Short brake test: sets brake_mode/brake_ms, captures one step each way,
 10 opening and 10 closing steps of 1 % with reference runs, resets brake_mode=0.
 
-Usage: VDMOT_URL=... brake_test.py <ch> <brake_mode> <brake_ms> <out dir>"""
+Usage: VDMOT_URL=... brake_test.py <ch> <brake_mode> <brake_ms> <out dir> [delta n at%]"""
 import sys,json,time,os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drift_test import *
 ch=int(sys.argv[1]); mode=int(sys.argv[2]); bms=int(sys.argv[3]); out=sys.argv[4]; os.makedirs(out,exist_ok=True)
+# optional: step size in 0.1 %, number of steps, start position in %
+delta=int(sys.argv[5]) if len(sys.argv)>5 else 10; nsteps=int(sys.argv[6]) if len(sys.argv)>6 else 10; at=float(sys.argv[7]) if len(sys.argv)>7 else 50
 log=[]
 def P(*a): print(time.strftime('%H:%M:%S'),*a,flush=True)
 def setmotor(**kw):
@@ -34,12 +36,13 @@ def steps(d,n):
 try:
     setmotor(brake_mode=mode,brake_ms=bms)
     post("/api/valvetest",action="start",ch=ch); time.sleep(1)
-    valvetest(ch,action="goto",pos=50); ref("start")
-    capstep("cap_open_step",10); capstep("cap_close_step",-10)
+    valvetest(ch,action="goto",pos=at); ref("start")
+    capstep("cap_open_step",delta); capstep("cap_close_step",-delta)
     ref("after 2 captured steps")
-    steps(10,10); ref("after 10 opens")
-    steps(-10,10); ref("after 10 closes")
+    steps(delta,nsteps); ref(f"after {nsteps} opens")
+    valvetest(ch,action="goto",pos=at+delta*nsteps/10); ref("set high")
+    steps(-delta,nsteps); ref(f"after {nsteps} closes")
 finally:
     try: post("/api/valvetest",action="end"); P("valve test ended")
     finally: setmotor(brake_mode=0,brake_ms=20)
-    json.dump({"ch":ch,"brake_mode":mode,"brake_ms":bms,"steps":log},open(f"{out}/moves.json","w"),indent=1)
+    json.dump({"ch":ch,"brake_mode":mode,"brake_ms":bms,"delta":delta,"nsteps":nsteps,"at":at,"steps":log},open(f"{out}/moves.json","w"),indent=1)
