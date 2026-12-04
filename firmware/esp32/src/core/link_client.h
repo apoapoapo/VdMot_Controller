@@ -143,6 +143,7 @@ class LinkClient
     /* sets lastError() and writes it to the log */
     void setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms);
     void logReference(const vdm_evt_move_t &mv, uint32_t now_ms);
+    uint16_t ref_early_ = 0; /* channels whose last reference run ended too early */
 
     ByteSink &out_;
     vdm_rx_t rx_;

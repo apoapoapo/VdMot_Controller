@@ -269,7 +269,8 @@ class ValveManager
     Job job_ = Job::None;
     uint8_t job_ch_ = 0;
     Dir job_dir_ = Dir::Close;
-    bool ref_pre_ = false; /* reference job: opening run before the closing one */
+    bool ref_pre_ = false;   /* reference job: opening run before the closing one */
+    bool ref_early_ = false; /* the finished run is an early endstop (EVT_MOVE end) */
     CalPhase cal_phase_ = CalPhase::Home;
     uint32_t step_since_ms_ = 0;
     uint32_t run_start_ms_ = 0;

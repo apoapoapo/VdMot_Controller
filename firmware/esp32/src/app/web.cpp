@@ -722,7 +722,7 @@ void handleCaptureCsv()
     }
     static const char *const kJobs[] = {"move", "reference", "calibration", "detection"};
     static const char *const kEnds[] = {"target",  "endstop",   "open_circuit", "overcurrent",
-                                        "timeout", "no_pulses", "aborted"};
+                                        "timeout", "no_pulses", "aborted",      "early_endstop"};
     char name[64];
     snprintf(name, sizeof(name), "attachment; filename=\"capture_valve%u_%u.csv\"", ci.channel + 1u,
              ci.seq);

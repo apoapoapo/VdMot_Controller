@@ -573,6 +573,19 @@ static void test_reference_run_logs_the_drift(void)
     TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.stm->board.v[0].x); /* back at the target */
 }
 
+static void test_early_endstop_is_logged_once(void)
+{
+    Rig r;
+    r.client.setTarget(0, 500);
+    r.runMs(5u * 60u * 1000u);
+    r.stm->board.v[0].x -= 0.10; /* really 10 % more closed */
+    TEST_ASSERT_TRUE(r.client.reference(1u << 0, VDM_REF_CLOSE));
+    r.runMs(2u * 60u * 1000u);
+    TEST_ASSERT_TRUE(logHas(r, "far too early, checking again"));
+    TEST_ASSERT_TRUE(logHas(r, "valve 1: closing endstop confirmed"));
+    TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.stm->board.v[0].x);
+}
+
 static void test_suspend_for_update(void)
 {
     Rig r;
@@ -603,6 +616,7 @@ int main(void)
     RUN_TEST(test_failsafe_with_esp_restart_restores_targets);
     RUN_TEST(test_unplug_and_replug_are_logged);
     RUN_TEST(test_reference_run_logs_the_drift);
+    RUN_TEST(test_early_endstop_is_logged_once);
     RUN_TEST(test_suspend_for_update);
     return UNITY_END();
 }

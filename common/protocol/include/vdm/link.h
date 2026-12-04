@@ -206,8 +206,11 @@ typedef enum {
     VDM_RUN_TIMEOUT = 4,
     VDM_RUN_NO_PULSES = 5,
     VDM_RUN_ABORTED = 6,
+    /* reference run: endstop far before the expected one, not taken; the
+     * reference run is repeated (firmware 2.1) */
+    VDM_RUN_EARLY_ENDSTOP = 7,
 } vdm_run_end_t;
-#define VDM_RUN_LAST VDM_RUN_ABORTED
+#define VDM_RUN_LAST VDM_RUN_EARLY_ENDSTOP
 
 typedef enum {
     VDM_SENSOR_TEMP_DS18B20 = 1,

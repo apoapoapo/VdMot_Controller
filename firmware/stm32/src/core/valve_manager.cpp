@@ -535,7 +535,9 @@ void ValveManager::pushMoveEvent(const RunResult &r)
         break;
     }
     e.open = run_dir_ == Dir::Open ? 1u : 0u;
-    e.end = stop_requested_ ? static_cast<uint8_t>(VDM_RUN_ABORTED) : runEnd(r.outcome);
+    e.end = stop_requested_ ? static_cast<uint8_t>(VDM_RUN_ABORTED)
+            : ref_early_    ? static_cast<uint8_t>(VDM_RUN_EARLY_ENDSTOP)
+                            : runEnd(r.outcome);
     e.from = run_start_pos_;
     e.to = c.p.calibrated ? actualPermille(c) : static_cast<uint16_t>(VDM_POS_UNKNOWN);
     e.target = run_start_target_;
@@ -757,7 +759,8 @@ void ValveManager::beginRun(uint32_t now_ms)
     run_start_target_ = c.target;
     run_dir_ = job_dir_;
     run_start_target_pulses_ = run_target_pulses_;
-    if (job_ == Job::Reference && run_target_pulses_ == 0 && c.pos_known && c.p.calibrated) {
+    if (job_ == Job::Reference && run_target_pulses_ == 0 && c.pos_known && c.p.calibrated &&
+        !c.ref_retried) {
         /* reported as the expected count: the difference to the counted
          * pulses is the drift of the position tracking */
         run_start_target_pulses_ = job_dir_ == Dir::Open
@@ -923,6 +926,7 @@ void ValveManager::onRunDone(const RunResult &r, uint32_t now_ms)
     }
 
     pushMoveEvent(r);
+    ref_early_ = false;
     captureRunDone(last_move_event_, !continue_job);
 
     if (continue_job) {
@@ -1057,7 +1061,8 @@ bool ValveManager::finishReference(const RunResult &r)
          * second early endstop is taken as the real one. */
         applyPulses(c, job_dir_, r.pulses);
         c.ref_retried = true;
-        return false; /* want_reference stays set */
+        ref_early_ = true; /* reported as VDM_RUN_EARLY_ENDSTOP */
+        return false;      /* want_reference stays set */
     }
     c.ref_retried = false;
     c.want_reference = false;

@@ -503,7 +503,7 @@ if(vtCh<0)return;const v=s.valves[vtCh];
 $('vtact').textContent=pct(v.actual)+' %';
 $('vtinfo').textContent=`target ${pct(v.target)} % · ${MODES[v.mode]||v.mode}${v.fault?' – '+FAULTS[v.fault]:''}`+(v.current?` · ${(v.current/10).toFixed(0)} mA`:'')+(flags(v.flags)?' · '+flags(v.flags):'')
 +(v.mode===2?' – no motor current: is the valve plugged in? “Detect” checks again.':v.actual===65535?' – position not known yet (reference run or calibration pending)':'')}
-const JOBS=['move','reference','calibration','detection'],ENDS=['target','endstop','open circuit','overcurrent','timeout','no pulses','stopped'];
+const JOBS=['move','reference','calibration','detection'],ENDS=['target','endstop','open circuit','overcurrent','timeout','no pulses','stopped','endstop too early, checked again'];
 let vtSeq=-1,vtMovesCh=-1;
 /* classes of the interval / running average, see EVT_MOVE */
 const HIST=['<0.25','0.25–0.5','0.5–0.75','0.75–0.88','0.88–1.13','1.13–1.25','1.25–1.5','1.5–1.75','1.75–2.25','2.25–2.75','>2.75'];

@@ -560,13 +560,19 @@ static void test_early_endstop_is_checked_again(void)
     r.board.v[0].x -= 0.10;
     r.vm.reference(1u << 0, VDM_REF_CLOSE);
     TEST_ASSERT_TRUE(r.settle());
-    int refs_at_endstop = 0;
+    int early = 0, confirmed = 0;
     while (r.vm.popMoveEvent(e)) {
+        if (e.job == VDM_JOB_REFERENCE && e.end == VDM_RUN_EARLY_ENDSTOP) {
+            early++;
+            TEST_ASSERT_INT32_WITHIN(30, -500, (int32_t)e.pulses - (int32_t)e.target_pulses);
+        }
         if (e.job == VDM_JOB_REFERENCE && e.end == VDM_RUN_ENDSTOP) {
-            refs_at_endstop++;
+            confirmed++;
+            TEST_ASSERT_EQUAL_UINT32(0, e.target_pulses); /* no new expectation */
         }
     }
-    TEST_ASSERT_EQUAL(2, refs_at_endstop); /* repeated once, then accepted */
+    TEST_ASSERT_EQUAL(1, early); /* repeated once, then accepted */
+    TEST_ASSERT_EQUAL(1, confirmed);
     assertPositionMatches(r, 0, 6);
     TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.board.v[0].x);
 }

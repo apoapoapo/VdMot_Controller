@@ -537,7 +537,23 @@ void LinkClient::logReference(const vdm_evt_move_t &mv, uint32_t now_ms)
     if (mv.end == VDM_RUN_TARGET) {
         return; /* opening run before a reference run from near 0 % */
     }
-    if (mv.end != VDM_RUN_ENDSTOP) {
+    uint16_t bit = static_cast<uint16_t>(1u << mv.channel);
+    if (mv.end == VDM_RUN_EARLY_ENDSTOP) {
+        ref_early_ |= bit;
+        long drift = static_cast<long>(mv.pulses) - static_cast<long>(mv.target_pulses);
+        n = snprintf(t, sizeof(t),
+                     "valve %u at the %s endstop after %lu pulses, expected %lu, drift %+ld: "
+                     "far too early, checking again",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses),
+                     static_cast<unsigned long>(mv.target_pulses), drift);
+    } else if ((ref_early_ & bit) && mv.end == VDM_RUN_ENDSTOP) {
+        ref_early_ &= static_cast<uint16_t>(~bit);
+        n = snprintf(t, sizeof(t),
+                     "valve %u: %s endstop confirmed after %lu pulses (the drift of the run before "
+                     "applies)",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses));
+    } else if (mv.end != VDM_RUN_ENDSTOP) {
+        ref_early_ &= static_cast<uint16_t>(~bit);
         n = snprintf(t, sizeof(t), "valve %u reference run to the %s endstop did not end there",
                      mv.channel + 1u, es);
     } else if (mv.target_pulses == 0) {

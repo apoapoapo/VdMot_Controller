@@ -391,9 +391,11 @@ would start less than 20 % of the stroke above 0 % first opens to that
 point (an `EVT_MOVE` of job `1` that ends with `0` target): in the force
 rise the current is already close to the endstop threshold, and the run
 must learn its running current before the rise. An endstop found more than
-5 % of the stroke before the expected one is not taken at once: the counted
-position is kept and the reference run is repeated; a second early endstop
-is accepted.
+5 % of the stroke before the expected one is not taken at once: the run
+is reported with end `7` (early endstop, with its expected pulses), the
+counted position is kept and the reference run is repeated. A second early
+endstop is accepted; that run reports no expected pulses (`0`), the drift
+is the one of the run before.
 
 #### `0x20 SET_MOTOR_PARAMS` / `0x21 GET_MOTOR_PARAMS`
 Shared by all channels. Fields:
@@ -606,7 +608,7 @@ was learned again (re-sync, see `EVT_MOVE`).
 u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),
 `open` u8 (`1` opening, `0` closing), `end` u8 (`0` target pulses reached,
 `1` endstop, `2` open circuit, `3` overcurrent, `4` timeout, `5` no pulses,
-`6` aborted), `from` u16 and `to` u16 (position before and after in 0.1 %,
+`6` aborted, `7` early endstop of a reference run, see `REFERENCE`), `from` u16 and `to` u16 (position before and after in 0.1 %,
 `0xFFFF` = unknown), `target` u16 (channel target at the start),
 `target_pulses` u32 (`0` = until the endstop; reference run: the expected
 pulses, see `REFERENCE`), `pulses` u32 (counted while
