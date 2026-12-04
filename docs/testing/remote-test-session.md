@@ -42,7 +42,7 @@ the command was queued.
 | Call | Purpose |
 |---|---|
 | `GET /api/health` | firmware versions, link and STM32 status |
-| `GET /api/state` | valves (mode, position, target, flags), zones, sensors, `move_seq` (changes after every motor run) |
+| `GET /api/state` | valves (mode, position, target, flags, calibration, `iv_open_us` / `iv_close_us`: learned typical pulse intervals, 0 = not known), zones, sensors, `move_seq` (changes after every motor run) |
 | `GET /api/log` | log entries of both controllers (calibration results, reference drift, faults) |
 | `GET /api/moves?ch=N` | reports of the last motor runs (all channels without `ch`): job, direction, from/to, pulses, coast pulses, expected pulses, interval statistics, load profile |
 | `POST /api/valvetest` `action=start&ch=N` | starts the valve test: the valve is no longer controlled |

@@ -365,6 +365,8 @@ static void test_valve_detail(void)
         .last_fault = VDM_FAULT_TIMEOUT,
         .top_counts = 121,
         .bottom_counts = 210,
+        .iv_open_us = 3650,
+        .iv_close_us = 3800,
     };
     vdm_valve_detail_t d2;
     TEST_ASSERT_TRUE(vdm_enc_valve_detail(&d, buf, sizeof(buf), &n));
@@ -377,6 +379,14 @@ static void test_valve_detail(void)
     TEST_ASSERT_EQUAL_UINT16(812, d2.peak_current_ma10);
     TEST_ASSERT_EQUAL_UINT8(VDM_FAULT_TIMEOUT, d2.last_fault);
     TEST_ASSERT_EQUAL_MEMORY(&d.state, &d2.state, sizeof(d.state));
+    TEST_ASSERT_EQUAL_UINT16(3650, d2.iv_open_us);
+    TEST_ASSERT_EQUAL_UINT16(3800, d2.iv_close_us);
+
+    /* firmware 2.0: without the intervals */
+    TEST_ASSERT_EQUAL(VDM_OK, vdm_dec_valve_detail(buf, VDM_VALVE_DETAIL_LEN_V1, &d2, &bad));
+    TEST_ASSERT_EQUAL_UINT16(210, d2.bottom_counts);
+    TEST_ASSERT_EQUAL_UINT16(0, d2.iv_close_us);
+    TEST_ASSERT_EQUAL(VDM_ERR_BAD_LEN, vdm_dec_valve_detail(buf, 57, &d2, &bad));
 
     buf[0] = 6; /* channel mismatch with embedded state */
     TEST_ASSERT_EQUAL(VDM_ERR_CHANNEL, vdm_dec_valve_detail(buf, n, &d2, &bad));

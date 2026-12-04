@@ -342,6 +342,11 @@ typedef struct {
      * (0 %); 0 = not measured, the range is the full stroke */
     uint16_t top_counts;
     uint16_t bottom_counts;
+    /* typical pulse interval at steady speed (us) per direction, learned
+     * from long runs and stored with the calibration; it caps the pulse
+     * holdoff of short runs. 0 = not known (firmware 2.1) */
+    uint16_t iv_open_us;
+    uint16_t iv_close_us;
 } vdm_valve_detail_t;
 
 typedef struct {

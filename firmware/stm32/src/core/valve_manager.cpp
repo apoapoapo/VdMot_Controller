@@ -378,6 +378,8 @@ vdm_valve_detail_t ValveManager::detail(uint8_t ch) const
     d.last_fault = c.last_fault;
     d.top_counts = c.p.top_counts;
     d.bottom_counts = c.p.bottom_counts;
+    d.iv_open_us = c.p.iv_hint_us[0];
+    d.iv_close_us = c.p.iv_hint_us[1];
     return d;
 }
 

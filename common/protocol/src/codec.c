@@ -716,13 +716,15 @@ bool vdm_enc_valve_detail(const vdm_valve_detail_t *in, uint8_t *out, size_t cap
     w_u8(&w, in->last_fault);
     w_u16(&w, in->top_counts);
     w_u16(&w, in->bottom_counts);
+    w_u16(&w, in->iv_open_us);
+    w_u16(&w, in->iv_close_us);
     return w_done(&w, out_len);
 }
 
 vdm_status_t vdm_dec_valve_detail(const uint8_t *p, size_t len, vdm_valve_detail_t *out,
                                   uint8_t *bad)
 {
-    if (len != VDM_VALVE_DETAIL_LEN) {
+    if (len != VDM_VALVE_DETAIL_LEN && len != VDM_VALVE_DETAIL_LEN_V1) {
         return VDM_ERR_BAD_LEN;
     }
     rd_t r = RD_INIT(p, len);
@@ -743,6 +745,8 @@ vdm_status_t vdm_dec_valve_detail(const uint8_t *p, size_t len, vdm_valve_detail
     out->last_fault = r_u8(&r);
     out->top_counts = r_u16(&r);
     out->bottom_counts = r_u16(&r);
+    out->iv_open_us = len == VDM_VALVE_DETAIL_LEN ? r_u16(&r) : 0u;
+    out->iv_close_us = len == VDM_VALVE_DETAIL_LEN ? r_u16(&r) : 0u;
 
     if (channel != out->state.channel) {
         return channel_err(bad, 0);

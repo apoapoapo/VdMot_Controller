@@ -357,6 +357,8 @@ Request: `channel` (u8). Response:
 | `last_fault` | u8 | last fault code (see 5.4), kept after the fault is cleared |
 | `top_counts` | u16 | working range (firmware 2.1): pulses from the open endstop down to the pin contact, measured on the closing run of the calibration (the current reaches the running current); this is 100 % |
 | `bottom_counts` | u16 | pulses from the closing endstop up to where the force on the valve starts to rise; this is 0 % |
+| `iv_open_us` | u16 | typical pulse interval at steady speed while opening (µs), learned from long runs and stored with the calibration; it caps the pulse holdoff of short runs (see Missed pulses); 0 = not known. Firmware 2.1; a detail of 55 bytes (without both fields) is still accepted |
+| `iv_close_us` | u16 | the same while closing |
 
 With a working range (either value not 0), positions and targets are
 permille of the range between these two points, moves to 0 % and 100 %

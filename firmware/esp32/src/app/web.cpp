@@ -418,6 +418,8 @@ void handleState()
             o["close_counts"] = d.close_counts;
             o["top_counts"] = d.top_counts;
             o["bottom_counts"] = d.bottom_counts;
+            o["iv_open_us"] = d.iv_open_us;
+            o["iv_close_us"] = d.iv_close_us;
             o["moves"] = d.moves_total;
             o["calib_age_h"] = d.calib_age_h;
             o["last_fault"] = d.last_fault;
