@@ -98,6 +98,14 @@ class MotorRun
     static constexpr uint8_t kIvSkip = 2;
     /* the pulse holdoff starts once the average interval is known */
     static constexpr uint8_t kHoldoffAfter = 8;
+    /* split interval: a long interval followed by two short ones (each below
+     * kSplitPct of it, together shorter than it) and a long one again. The
+     * edge between the two short ones is an extra edge of the detector
+     * (measured at the start-up of closing moves and under load: e.g. 5.9 /
+     * 2.8 + 1.7 / 5.5 ms where the motor turns 5.9 / 4.5 / 5.5). Applied
+     * before the revolution pattern is locked, also before the holdoff has
+     * an average. */
+    static constexpr uint8_t kSplitPct = 60;
     /* plausibility window: if at least half of kResyncWindow edges are
      * ignored, or more than half of the intervals are long, the typical
      * interval is wrong and is learned again from those intervals */
@@ -194,6 +202,9 @@ class MotorRun
     void loadProfile(RunResult &r) const;
     /* pulses at the knee of the force rise at the end, kNone without one */
     uint32_t kneePulses() const;
+    /* records a counted interval; true if it ends a split interval and the
+     * edge two before was taken back */
+    bool splitEdge(uint32_t iv);
 
     MotorPort &port_;
     RunParams params_{};
@@ -253,6 +264,8 @@ class MotorRun
     uint8_t pat_hist_n_ = 0;
     uint32_t pat_ref_[kPatternEdges] = {};      /* expected intervals */
     uint32_t pat_hist_[2 * kPatternEdges] = {}; /* last intervals, for locking */
+    uint32_t sp_iv_[3] = {};                    /* last counted intervals, for split intervals */
+    uint8_t sp_n_ = 0;
     uint16_t pat_edges_ = 0;
     uint8_t pat_win_edges_ = 0;
     uint8_t pat_win_glitch_ = 0;

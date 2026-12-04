@@ -67,7 +67,7 @@ class ValveManager
     static constexpr uint32_t kPsuOffDelayMs = 10000;
     static constexpr uint32_t kMuxSettleMs = 100;
     /* edges right after switching on are ignored (see RunParams) */
-    static constexpr uint16_t kStartIgnoreMs = 15;
+    static constexpr uint16_t kStartIgnoreMs = 17;
     static constexpr uint16_t kMinStep = 5;       /* 0.5 %: smaller moves are skipped */
     static constexpr uint32_t kDetectPulses = 30; /* ~0.2 % of a stroke */
     /* a detection move only counts if the motor drew at least this current

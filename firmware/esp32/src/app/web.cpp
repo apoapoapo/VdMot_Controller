@@ -682,6 +682,8 @@ const char *edgeClass(uint8_t c)
         return "coast";
     case VDM_EDGE_COAST_IGNORED:
         return "coast_ignored";
+    case VDM_EDGE_MERGED:
+        return "merged";
     default:
         return "?";
     }

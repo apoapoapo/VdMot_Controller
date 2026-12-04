@@ -89,6 +89,7 @@ bool MotorRun::start(const RunParams &params)
     en_n_ = 0;
     en_end_p_ = 0;
     med_n_ = 0;
+    sp_n_ = 0;
 
     releaseFence();
     phase_ = kRunning;
@@ -292,6 +293,7 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
     }
     if (pulses_ > 0 && timed && driven && pat_lock_) {
         if (patternEdge(now_us, raw, resync_before)) {
+            sp_n_ = 0;
             return;
         }
     }
@@ -324,6 +326,7 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
             /* re-learned: the ignored edges, this one included, were
              * pulses and are counted again; countPulse() adds this one */
             pulses_ = pulses_ - 1u;
+            sp_n_ = 0;
             countPulse(now_us, driven, p, 0u);
             captureEdge(raw, VDM_EDGE_COUNTED, resync_before);
             return;
@@ -345,6 +348,12 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
                 win_long_sum_ += iv;
             }
         }
+        bool merged = false;
+        if (driven && timed && extra == 0u) {
+            merged = splitEdge(iv);
+        } else {
+            sp_n_ = 0;
+        }
         if (driven && ++iv_seen_ > kIvSkip) {
             intervalStats(iv);
             if (timed) {
@@ -358,12 +367,44 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
         captureEdge(raw,
                     !driven       ? VDM_EDGE_COAST
                     : extra != 0u ? VDM_EDGE_ADDED
+                    : merged      ? VDM_EDGE_MERGED
                                   : VDM_EDGE_COUNTED,
                     resync_before);
         return;
     }
+    sp_n_ = 0; /* the first edge: no interval yet */
     countPulse(now_us, driven, p, 0u);
     captureEdge(raw, driven ? VDM_EDGE_COUNTED : VDM_EDGE_COAST, resync_before);
+}
+
+bool MotorRun::splitEdge(uint32_t iv)
+{
+    bool merged = false;
+    if (sp_n_ == 3u) {
+        uint32_t l = sp_iv_[0], s1 = sp_iv_[1], s2 = sp_iv_[2];
+        if (s1 * 100u < l * kSplitPct && s2 * 100u < l * kSplitPct && s1 + s2 < l &&
+            iv * 100u > l * kSplitPct) {
+            /* the edge between s1 and s2 was counted: take it back */
+            pulses_ = pulses_ - 1u;
+            if (rejected_ < 0xFFFFu) {
+                rejected_++;
+            }
+            iv_short_++;
+            pat_hist_n_ = 0; /* not a pattern to lock onto */
+            /* the average learned the two short parts: a long one would
+             * look like a missed pulse */
+            iv_avg_x8_ = (l + s1 + s2) * 4u;
+            sp_iv_[0] = s1 + s2;
+            sp_n_ = 1;
+            merged = true;
+        } else {
+            sp_iv_[0] = sp_iv_[1];
+            sp_iv_[1] = sp_iv_[2];
+            sp_n_ = 2;
+        }
+    }
+    sp_iv_[sp_n_++] = iv;
+    return merged;
 }
 
 void MotorRun::patternUnlock()

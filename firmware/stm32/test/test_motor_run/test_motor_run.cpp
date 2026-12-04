@@ -328,6 +328,42 @@ static void test_revolution_pattern(void)
     TEST_ASSERT_TRUE(r.pattern_edges > 1000);
 }
 
+static void test_split_intervals_at_the_start(void)
+{
+    /* measured start-up of a closing move: the short interval of each
+     * long/short pair is split by an extra edge (6.8 / 2.7 + 2.2 ms) until
+     * the motor is up to speed; the holdoff has no average yet */
+    TEST_ASSERT_TRUE(run->start(params()));
+    uint32_t us = 20000;
+    run->onPulse(us);
+    uint32_t real = 1;
+    for (int i = 0; i < 8; i++) {
+        uint32_t l = 7000 - i * 250;
+        uint32_t sh = 4600 - i * 100;
+        us += l;
+        run->onPulse(us);
+        us += sh / 2 + 200;
+        run->onPulse(us); /* extra edge */
+        us += sh / 2 - 200;
+        run->onPulse(us);
+        real += 2;
+    }
+    for (int i = 0; i < 200; i++) {
+        us += 4200;
+        run->onPulse(us);
+        us += 3300;
+        run->onPulse(us);
+        real += 2;
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    TEST_ASSERT_EQUAL_UINT32(real, r.pulses);
+    TEST_ASSERT_EQUAL_UINT16(8, r.rejected);
+    TEST_ASSERT_EQUAL_UINT16(0, r.inserted);
+}
+
 static void test_load_profile(void)
 {
     /* closing from the open end: little current while the spindle runs
@@ -625,6 +661,7 @@ int main(void)
     RUN_TEST(test_resync_after_fast_start);
     RUN_TEST(test_missed_pulse_pattern);
     RUN_TEST(test_revolution_pattern);
+    RUN_TEST(test_split_intervals_at_the_start);
     RUN_TEST(test_load_profile);
     RUN_TEST(test_knee_on_a_wavy_plateau);
     RUN_TEST(test_no_knee_without_rise);

@@ -537,9 +537,10 @@ i16 (up to 96).
 
 `iv_us` is the time to the previous edge of any kind in µs (`0xFFFF` =
 longer); for the first edge of a run the time since the start of the run
-(1 ms resolution). `class`: `0` counted, `1` ignored by the pulse holdoff,
+(1 ms resolution). `class`: `0` counted, `1` ignored (holdoff, start blanking),
 `2` counted and one missed pulse added, `3` counted after switching off,
-`4` ignored after switching off; bit 7 is set where the typical interval
+`4` ignored after switching off, `5` counted, and the edge two before it
+is taken back (split interval, see below); bit 7 is set where the typical interval
 was learned again (re-sync, see `EVT_MOVE`).
 
 ---
@@ -583,14 +584,27 @@ profile, see below; `0xFFFF` if the run was too short), `iv_hist` 11 × u16
 and the requested pulses are those of the reported run, also within a
 calibration.
 
-Start blanking (firmware 2.1): edges in the first 15 ms after switching
+Start blanking (firmware 2.1): edges in the first 17 ms after switching
 on are ignored (counted in `rejected`, class `1` in a capture). The step
 of the motor current passes the AC-coupled pulse detector (RC low-pass,
 coupling capacitor, comparator; the STM32 only sees its output) as a false
-edge: measured on closing moves at 7–8 ms and sometimes 10–11 ms, while
+edge: measured on closing moves at 7–8 ms and sometimes 10–11 ms (on a
+second board also at 0 and 14 ms), while
 the first commutation from standstill comes after 19–25 ms in both
 directions. Counted, they made every closing move 1–2 pulses short, which
 added up over many small moves (the valve wandered towards open).
+
+Split intervals (firmware 2.1): before the revolution pattern is locked,
+a long interval followed by two short ones (each below 60 % of it,
+together shorter than it) and a long one again is one commutation split
+by an extra edge: the edge between the two short ones is taken back
+(class `5` "merged" in a capture marks the edge at which the split was
+recognised, the extra edge is two before it; counted in `rejected`), and the average interval is set from the merged
+pair. Measured at the start-up of closing moves (e.g. 5.9 / 2.8 + 1.7 /
+5.5 ms, for 20–50 edges, before the holdoff has an average) and under
+load near the closing endstop. Without it a closing move from the open
+end counted about 10 pulses too many (the extra edges, and long intervals
+taken for missed pulses against an average learned from the split parts).
 
 Pulse holdoff (firmware 2.1): once the average pulse interval of a run is
 known (after 8 intervals), an edge that comes less than half the average

@@ -434,6 +434,8 @@ typedef enum {
     VDM_EDGE_ADDED = 2,          /* counted, plus one missed pulse added */
     VDM_EDGE_COAST = 3,          /* counted after switching off */
     VDM_EDGE_COAST_IGNORED = 4,  /* ignored after switching off */
+    VDM_EDGE_MERGED = 5,         /* counted; the edge two before it split an
+                                  * interval and is taken back */
     VDM_EDGE_RESYNC_FLAG = 0x80, /* the typical interval was learned again here */
 } vdm_edge_class_t;
 
