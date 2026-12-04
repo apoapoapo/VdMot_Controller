@@ -245,12 +245,22 @@ static void test_capture_of_one_job(void)
 static void test_small_steps_are_skipped(void)
 {
     Rig r;
+    r.board.v[0].ramp_bottom = 0.08;
+    r.board.v[0].free_top = 0.03;
     r.vm.setTarget(0, 500);
     TEST_ASSERT_TRUE(r.settle());
     uint32_t moves = r.board.v[0].moves;
     r.vm.setTarget(0, (uint16_t)(st(r, 0).actual + 3));
     TEST_ASSERT_TRUE(r.settle());
     TEST_ASSERT_EQUAL_UINT32(moves, r.board.v[0].moves);
+    /* a step of exactly 0.5 % is done, in both directions, also after
+     * rounding of the tracked position (with a working range, as measured) */
+    for (int i = 0; i < 10; i++) {
+        uint16_t t = st(r, 0).target;
+        r.vm.setTarget(0, (uint16_t)(i % 2 ? t - 5 : t + 5));
+        TEST_ASSERT_TRUE(r.settle());
+        TEST_ASSERT_EQUAL_UINT32(moves + 1 + i, r.board.v[0].moves);
+    }
 }
 
 static void test_only_one_motor_at_a_time_and_all_channels_served(void)
@@ -508,6 +518,59 @@ static void test_requested_reference_reports_the_drift(void)
     assertPositionMatches(r, 0, 6);
 }
 
+static void test_reference_from_near_closed_opens_first(void)
+{
+    Rig r;
+    r.board.v[0].ramp_bottom = 0.08;
+    r.board.v[0].free_top = 0.05;
+    r.vm.setTarget(0, 30);
+    TEST_ASSERT_TRUE(r.settle());
+    vdm_evt_move_t e, ev[4];
+    while (r.vm.popMoveEvent(e)) {
+    }
+    double x0 = r.board.v[0].x;
+    r.vm.reference(1u << 0, VDM_REF_CLOSE);
+    TEST_ASSERT_TRUE(r.settle());
+    int n = 0;
+    while (r.vm.popMoveEvent(e) && n < 4) {
+        ev[n++] = e;
+    }
+    TEST_ASSERT_TRUE(n >= 2);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_REFERENCE, ev[0].job); /* opening run first */
+    TEST_ASSERT_EQUAL_UINT8(1, ev[0].open);
+    TEST_ASSERT_EQUAL_UINT8(VDM_RUN_TARGET, ev[0].end);
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_REFERENCE, ev[1].job);
+    TEST_ASSERT_EQUAL_UINT8(0, ev[1].open);
+    TEST_ASSERT_EQUAL_UINT8(VDM_RUN_ENDSTOP, ev[1].end);
+    TEST_ASSERT_INT32_WITHIN(30, 0, (int32_t)ev[1].pulses - (int32_t)ev[1].target_pulses);
+    /* back where it was (positions are of the working range here) */
+    TEST_ASSERT_DOUBLE_WITHIN(0.008, x0, r.board.v[0].x);
+    TEST_ASSERT_UINT16_WITHIN(6, 30, st(r, 0).actual);
+}
+
+static void test_early_endstop_is_checked_again(void)
+{
+    Rig r;
+    r.vm.setTarget(0, 500);
+    TEST_ASSERT_TRUE(r.settle());
+    vdm_evt_move_t e;
+    while (r.vm.popMoveEvent(e)) {
+    }
+    /* really 10 % more closed than tracked: the endstop comes early */
+    r.board.v[0].x -= 0.10;
+    r.vm.reference(1u << 0, VDM_REF_CLOSE);
+    TEST_ASSERT_TRUE(r.settle());
+    int refs_at_endstop = 0;
+    while (r.vm.popMoveEvent(e)) {
+        if (e.job == VDM_JOB_REFERENCE && e.end == VDM_RUN_ENDSTOP) {
+            refs_at_endstop++;
+        }
+    }
+    TEST_ASSERT_EQUAL(2, refs_at_endstop); /* repeated once, then accepted */
+    assertPositionMatches(r, 0, 6);
+    TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.board.v[0].x);
+}
+
 static void test_working_range_from_calibration(void)
 {
     Rig r;
@@ -659,6 +722,8 @@ int main(void)
     RUN_TEST(test_recalibration_after_moves);
     RUN_TEST(test_stop_aborts_and_keeps_position);
     RUN_TEST(test_requested_reference_reports_the_drift);
+    RUN_TEST(test_reference_from_near_closed_opens_first);
+    RUN_TEST(test_early_endstop_is_checked_again);
     RUN_TEST(test_working_range_from_calibration);
     RUN_TEST(test_reference_with_working_range_goes_up);
     RUN_TEST(test_disable_and_psu_off);

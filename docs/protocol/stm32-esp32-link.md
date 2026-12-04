@@ -386,6 +386,15 @@ was more open. The position is then set from the endstop and the valve
 returns to its target. Disabled channels give `ERR_CHANNEL`; the response
 `OK` only means "scheduled".
 
+Every reference run to the closing endstop (also the automatic ones) that
+would start less than 20 % of the stroke above 0 % first opens to that
+point (an `EVT_MOVE` of job `1` that ends with `0` target): in the force
+rise the current is already close to the endstop threshold, and the run
+must learn its running current before the rise. An endstop found more than
+5 % of the stroke before the expected one is not taken at once: the counted
+position is kept and the reference run is repeated; a second early endstop
+is accepted.
+
 #### `0x20 SET_MOTOR_PARAMS` / `0x21 GET_MOTOR_PARAMS`
 Shared by all channels. Fields:
 

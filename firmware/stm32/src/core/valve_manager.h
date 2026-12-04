@@ -68,7 +68,7 @@ class ValveManager
     static constexpr uint32_t kMuxSettleMs = 100;
     /* edges right after switching on are ignored (see RunParams) */
     static constexpr uint16_t kStartIgnoreMs = 17;
-    static constexpr uint16_t kMinStep = 5;       /* 0.5 %: smaller moves are skipped */
+    static constexpr uint16_t kMinStep = 5; /* 0.5 %: smaller moves are skipped (0.1 % margin) */
     static constexpr uint32_t kDetectPulses = 30; /* ~0.2 % of a stroke */
     /* a detection move only counts if the motor drew at least this current
      * (0.1 mA, inrush included): an empty channel can see interference
@@ -81,6 +81,13 @@ class ValveManager
     static constexpr uint32_t kRedetectMaxMs = 15UL * 60UL * 1000UL;
     static constexpr uint32_t kFaultRetryMs = 6UL * 60UL * 60UL * 1000UL;
     static constexpr int32_t kBlockedMarginPpm = 150000; /* 15 % */
+    /* a reference run to the closing endstop starts at least this far above
+     * 0 % (opening first if needed): long enough to learn the running
+     * current before the force rise */
+    static constexpr int32_t kRefRunInPpm = 200000; /* 20 % of the stroke */
+    /* a reference run whose endstop comes more than this share of the
+     * stroke before the expected one is repeated once */
+    static constexpr uint32_t kRefEarlyPct = 5;
     static constexpr uint32_t kLiveEventMs = 500;
 
     ValveManager(MotorPort &motor, MotorRun &run);
@@ -197,6 +204,7 @@ class ValveManager
         bool want_calib = false;
         bool want_reference = false;
         uint8_t ref_endstop = kRefNearer; /* vdm_ref_endstop_t of a requested run */
+        bool ref_retried = false;         /* last reference run ended far too early */
         uint8_t blocked_cnt = 0;
         uint8_t calib_retries = 0;
         uint32_t retry_at_ms = 0;
@@ -232,7 +240,7 @@ class ValveManager
     void finishJob(uint32_t now_ms);
     bool finishDetect(const RunResult &r);
     void finishMove(const RunResult &r);
-    void finishReference(const RunResult &r);
+    bool finishReference(const RunResult &r);
     bool finishCalibrationStep(const RunResult &r, uint32_t now_ms);
     bool calibrationFailed(uint8_t fault, uint32_t now_ms);
     void handleFailure(const RunResult &r, uint32_t now_ms);
@@ -261,6 +269,7 @@ class ValveManager
     Job job_ = Job::None;
     uint8_t job_ch_ = 0;
     Dir job_dir_ = Dir::Close;
+    bool ref_pre_ = false; /* reference job: opening run before the closing one */
     CalPhase cal_phase_ = CalPhase::Home;
     uint32_t step_since_ms_ = 0;
     uint32_t run_start_ms_ = 0;

@@ -516,12 +516,21 @@ void handleLog()
     server.send(200, "application/json", "");
     server.sendContent("[");
     bool first = true;
-    for (uint8_t i = 0; i < g_model.log_count; i++) {
-        sendLogEntry(g_model.log[(g_model.log_head + i) % vdm::Model::kLogSize], "stm", first);
-    }
+    /* both logs are in time order (ESP32 time); merge them, oldest first */
     vdm::LogEntry e; /* one at a time: no copy of the whole log */
-    for (uint8_t i = 0; espLogGet(i, e); i++) {
-        sendLogEntry(e, "esp", first);
+    uint8_t i = 0, j = 0;
+    bool have_esp = espLogGet(j, e);
+    while (i < g_model.log_count || have_esp) {
+        const vdm::LogEntry *stm = i < g_model.log_count
+                                       ? &g_model.log[(g_model.log_head + i) % vdm::Model::kLogSize]
+                                       : nullptr;
+        if (stm != nullptr && (!have_esp || static_cast<int32_t>(stm->ms - e.ms) <= 0)) {
+            sendLogEntry(*stm, "stm", first);
+            i++;
+        } else {
+            sendLogEntry(e, "esp", first);
+            have_esp = espLogGet(++j, e);
+        }
     }
     server.sendContent("]");
     server.sendContent(""); /* end of the chunked answer */

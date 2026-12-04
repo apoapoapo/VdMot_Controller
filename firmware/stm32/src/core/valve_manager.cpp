@@ -84,6 +84,7 @@ void ValveManager::setEnabledMask(uint16_t mask)
             }
             c.want_detect = c.want_calib = c.want_reference = false;
             c.ref_endstop = kRefNearer;
+            c.ref_retried = false;
             c.retry_armed = false;
         }
         markChanged(ch);
@@ -181,6 +182,7 @@ void ValveManager::stop(uint16_t mask)
         Channel &c = ch_[ch];
         c.want_detect = c.want_calib = c.want_reference = false;
         c.ref_endstop = kRefNearer;
+        c.ref_retried = false;
         if (step_ != Step::Idle && job_ch_ == ch) {
             if (step_ == Step::Running) {
                 run_.abort();
@@ -263,8 +265,10 @@ bool ValveManager::wantsMove(const Channel &c) const
     if (hasRange(c)) {
         int32_t d = targetPpm(c) - c.pos_ppm;
         d = d < 0 ? -d : d;
+        /* a step of exactly kMinStep must not be lost to the rounding of
+         * the tracked position or a counted coasting pulse: 0.1 % margin */
         int32_t step = static_cast<int32_t>(static_cast<int64_t>(highPpm(c) - lowPpm(c)) *
-                                            kMinStep / VDM_POS_MAX);
+                                            (kMinStep - 1) / VDM_POS_MAX);
         return d >= step;
     }
     if (c.target == 0) {
@@ -277,7 +281,7 @@ bool ValveManager::wantsMove(const Channel &c) const
     if (d < 0) {
         d = -d;
     }
-    return d >= static_cast<int32_t>(kMinStep) * 1000;
+    return d >= static_cast<int32_t>(kMinStep - 1) * 1000;
 }
 
 bool ValveManager::hasWork(const Channel &c) const
@@ -668,6 +672,16 @@ bool ValveManager::setupJob(uint8_t ch, Job job)
             job_dir_ = hasRange(c) || c.near_open ? Dir::Open : Dir::Close;
         }
         run_target_pulses_ = 0;
+        ref_pre_ = false;
+        if (job_dir_ == Dir::Close && c.pos_known && c.p.calibrated &&
+            c.pos_ppm < lowPpm(c) + kRefRunInPpm) {
+            /* inside or near the force rise the current is already up: the
+             * endstop threshold would be crossed early. Open first, so that
+             * the closing run learns its running current before the rise. */
+            ref_pre_ = true;
+            job_dir_ = Dir::Open;
+            run_target_pulses_ = ppmToPulses(lowPpm(c) + kRefRunInPpm - c.pos_ppm, c.p.open_counts);
+        }
         break;
     case Job::Move:
         if (hasRange(c)) {
@@ -740,7 +754,7 @@ void ValveManager::beginRun(uint32_t now_ms)
     run_start_target_ = c.target;
     run_dir_ = job_dir_;
     run_start_target_pulses_ = run_target_pulses_;
-    if (job_ == Job::Reference && c.pos_known && c.p.calibrated) {
+    if (job_ == Job::Reference && run_target_pulses_ == 0 && c.pos_known && c.p.calibrated) {
         /* reported as the expected count: the difference to the counted
          * pulses is the drift of the position tracking */
         run_start_target_pulses_ = job_dir_ == Dir::Open
@@ -890,7 +904,7 @@ void ValveManager::onRunDone(const RunResult &r, uint32_t now_ms)
             finishMove(r);
             break;
         case Job::Reference:
-            finishReference(r);
+            continue_job = finishReference(r);
             break;
         case Job::Calibrate:
             continue_job = finishCalibrationStep(r, now_ms);
@@ -1009,14 +1023,40 @@ void ValveManager::finishMove(const RunResult &r)
     }
 }
 
-void ValveManager::finishReference(const RunResult &r)
+bool ValveManager::finishReference(const RunResult &r)
 {
     Channel &c = ch_[job_ch_];
+    if (ref_pre_) {
+        ref_pre_ = false;
+        applyPulses(c, job_dir_, r.pulses);
+        if (r.outcome == RunOutcome::TargetReached) {
+            job_dir_ = Dir::Close; /* now the reference run itself */
+            run_target_pulses_ = 0;
+            return true;
+        }
+        if (r.outcome == RunOutcome::Endstop) {
+            /* the open endstop instead of the free part of the stroke */
+            c.pos_ppm = kFull;
+            c.at_endstop = true;
+            c.want_calib = true;
+        }
+        return false; /* failures are handled by onRunDone() */
+    }
     if (r.outcome != RunOutcome::Endstop) {
-        return; /* failure, handled by onRunDone() */
+        return false; /* failure, handled by onRunDone() */
     }
     bool open = job_dir_ == Dir::Open;
     uint32_t stroke = open ? c.p.open_counts : c.p.close_counts;
+    if (c.pos_known && c.p.calibrated && run_start_target_pulses_ > 0 && !c.ref_retried &&
+        r.pulses + stroke * kRefEarlyPct / 100u < run_start_target_pulses_) {
+        /* endstop far earlier than expected: possibly a current peak, not
+         * the endstop. Keep the counted position and try once more; a
+         * second early endstop is taken as the real one. */
+        applyPulses(c, job_dir_, r.pulses);
+        c.ref_retried = true;
+        return false; /* want_reference stays set */
+    }
+    c.ref_retried = false;
     c.want_reference = false;
     c.ref_endstop = kRefNearer;
     c.pos_known = true;
@@ -1026,6 +1066,7 @@ void ValveManager::finishReference(const RunResult &r)
         c.last_fault = VDM_FAULT_COUNT_MISMATCH;
         c.want_calib = true;
     }
+    return false;
 }
 
 bool ValveManager::calibrationFailed(uint8_t fault, uint32_t now_ms)

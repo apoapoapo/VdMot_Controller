@@ -534,6 +534,9 @@ void LinkClient::logReference(const vdm_evt_move_t &mv, uint32_t now_ms)
     char t[VDM_LOG_TEXT_MAX + 1];
     const char *es = mv.open ? "open" : "closing";
     int n;
+    if (mv.end == VDM_RUN_TARGET) {
+        return; /* opening run before a reference run from near 0 % */
+    }
     if (mv.end != VDM_RUN_ENDSTOP) {
         n = snprintf(t, sizeof(t), "valve %u reference run to the %s endstop did not end there",
                      mv.channel + 1u, es);
