@@ -73,14 +73,14 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <div class="row"><button onclick="calibrate('all')">Calibrate all</button>
 <button onclick="act('detect','all')">Detect all</button><button onclick="act('stop','all')">Stop all</button>
 <label style="gap:4px"><input type=checkbox id=showdis onchange="refresh()"> show disabled channels <span id=ndis class=mut></span></label></div>
-<table><thead><tr><th>#</th><th>Name</th><th>Zone</th><th>State</th><th class="num" title="position reported by the STM32">Actual %</th><th class="num" title="target on the STM32">Target %</th>
+<table><thead><tr><th>#</th><th>Name</th><th>Zone</th><th>State</th><th class="num" title="position reported by the STM32; with a flow range: position in it, the stroke in brackets">Actual %</th><th class="num" title="target on the STM32; with a flow range: position in it, the stroke in brackets">Target %</th>
 <th class="num" title="requested by the controller or a command → sent after min/max and the flow guard">Requested → effective %</th>
 <th title="only for valves without a zone or in a zone in mode manual">Set</th><th class="num" title="motor current while moving">mA</th>
 <th title="cal = calibrated, end = at an endstop, pos? = position not known yet, failsafe = failsafe target">Flags</th>
 <th class="num" title="pulses for a full opening / closing stroke (learned by the calibration)">Strokes open/close</th><th class="num">Moves</th><th></th></tr></thead>
 <tbody id="valves"></tbody></table></section>
 <section><h2>Valve test</h2>
-<p class="intro">Moves one valve by hand, e.g. to find with the flow meter of the manifold where the flow starts and where it stops changing. During the test the valve is not controlled and not limited; the test ends with “End test” or 30 min after the last action, then the valve goes back to its normal position. Positions are % of the calibrated stroke; the STM32 skips moves below 0.5 %.</p>
+<p class="intro">Moves one valve by hand, e.g. to find with the flow meter of the manifold where the flow starts and where it stops changing. During the test the valve is not controlled and not limited; the test ends with “End test” or 30 min after the last action, then the valve goes back to its normal position. Positions are % of the calibrated stroke (not of the flow range set in the valve settings); the STM32 skips moves below 0.5 %.</p>
 <div class="row"><select id=vtch onchange="vtSeq=-1;refresh()"></select><button onclick="vtStart()">Start test</button><button onclick="vtEnd()" id=vtendb disabled>End test</button></div>
 <div id=vtbox style="display:none"><div class=vtpos><span id=vtact>–</span><small id=vtinfo class=mut></small></div>
 <div class=vtgrid><button class=vth id=vtclose>▼ Close<small>hold to move</small></button><button class=vth id=vtopen>▲ Open<small>hold to move</small></button></div>
@@ -118,9 +118,10 @@ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callou
 <li><b>Enabled</b>: switch off outputs without a valve; the STM32 then neither detects nor moves them, and Home Assistant gets no entities for them.</li>
 <li><b>Short name (HA)</b>: appended to the valve entities in Home Assistant, e.g. "front" → "VdMot Office Valve position front". Empty: nothing if the valve is the only one of its zone, otherwise the name.</li>
 <li><b>Min / Max</b> limit every target; min is the minimum opening, also with the zone off. <b>Factor</b> scales the zone output (simple hydraulic balancing between the circuits of a zone).</li>
-<li><b>Flow priority</b>: these valves are opened first to reach the minimum total opening (Settings → Flow guard).</li></ul></details>
+<li><b>Flow priority</b>: these valves are opened first to reach the minimum total opening (Settings → Flow guard).</li>
+<li><b>Flow from / to</b>: the stroke (in % of the calibrated working range) where the flow starts and where it stops rising, found with the valve test and the flow meter of the manifold. All positions of this valve (controller, Set, Home Assistant, Min/Max) are then spread over this part of the stroke: 0 % stays fully closed, 1 % is just at “flow from”, 100 % is at “flow to”. The overview shows the stroke in brackets. 0 / 100 = no change.</li></ul></details>
 <table><thead><tr><th>#</th><th title="off: the STM32 ignores this output">Enabled</th><th>Name</th><th title="name suffix in Home Assistant">Short name (HA)</th><th>Zone</th>
-<th title="minimum opening">Min %</th><th title="maximum opening">Max %</th><th title="scales the zone output">Factor %</th><th title="opened first for the minimum total opening">Flow priority</th></tr></thead><tbody id="evalves"></tbody></table>
+<th title="minimum opening">Min %</th><th title="maximum opening">Max %</th><th title="scales the zone output">Factor %</th><th title="opened first for the minimum total opening">Flow priority</th><th title="stroke % where the flow starts (position 1 %)">Flow from %</th><th title="stroke % where the flow stops rising (position 100 %)">Flow to %</th></tr></thead><tbody id="evalves"></tbody></table>
 <div class="row"><button class="p" onclick="saveValves()">Save valves</button></div></section>
 <section><h2>Temperature sources</h2>
 <p class="intro">Temperatures from 1-Wire sensors (offered below the table when found on the bus) or from MQTT, e.g. Home Assistant.</p>
@@ -237,6 +238,9 @@ mqtt:[['enabled','Enabled','bool',''],['host','Broker host','text','Host name or
 let formsDone=false,editing=new Set(),CFG=null,lastState=null;
 const $=id=>document.getElementById(id);
 const pct=v=>v===65535||v===undefined?'?':(v/10).toFixed(1);
+/* stroke from the STM32 -> position in the flow range of the valve (stroke in brackets) */
+function vpos(cv,s){if(s===65535||s===undefined||!cv||cv.stroke_lo===undefined)return pct(s);const lo=cv.stroke_lo*10,hi=cv.stroke_hi*10;
+return pct(s<=lo?0:s>=hi?1000:Math.round((s-lo)*1000/(hi-lo)))+' ('+pct(s)+')'}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 let toastT=0;function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',4000)}
 /* tabs */
@@ -321,7 +325,8 @@ function renderValves(){$('evalves').innerHTML=CFG.valves.map((v,i)=>`<tr data-i
 <td><input class=s data-k=short_name value="${esc(v.short_name||'')}"></td>
 <td><select data-k=zone>${opt('','– none –',!v.zone)}${CFG.zones.map(z=>opt(z.id,z.name,z.id===v.zone)).join('')}</select></td>
 <td><input type=number data-k=min_pct min=0 max=100 value=${v.min_pct}></td><td><input type=number data-k=max_pct min=0 max=100 value=${v.max_pct}></td>
-<td><input type=number data-k=factor_pct min=10 max=250 value=${v.factor_pct}></td><td><input type=checkbox data-k=flow_priority${v.flow_priority?' checked':''}></td></tr>`).join('');
+<td><input type=number data-k=factor_pct min=10 max=250 value=${v.factor_pct}></td><td><input type=checkbox data-k=flow_priority${v.flow_priority?' checked':''}></td>
+<td><input type=number data-k=stroke_lo_pct min=0 max=90 value=${v.stroke_lo_pct??0}></td><td><input type=number data-k=stroke_hi_pct min=10 max=100 value=${v.stroke_hi_pct??100}></td></tr>`).join('');
 enabledDone=false;renderEnabled(lastState)}
 /* the enabled boxes are filled once per rendering; after a change the
  * wanted state is shown until the STM32 reports it */
@@ -426,7 +431,7 @@ const showDis=$('showdis').checked;let nDis=0;
 s.valves.forEach(v=>{const row=$('vr'+v.ch),c=row.cells;const cv=s.ctl.valves[v.ch];
 if(v.mode===0)nDis++;row.style.display=v.mode===0&&!showDis?'none':'';c[1].textContent=cv.name;c[2].textContent=zname(cv.zone);
 c[3].className=v.mode===8?'bad':(v.mode===2||v.mode===0?'mut':'');
-c[3].textContent=(MODES[v.mode]||v.mode)+(v.fault?' – '+FAULTS[v.fault]:'');c[4].textContent=pct(v.actual);c[5].textContent=pct(v.target);
+c[3].textContent=(MODES[v.mode]||v.mode)+(v.fault?' – '+FAULTS[v.fault]:'');c[4].textContent=vpos(cv,v.actual);c[5].textContent=vpos(cv,v.target);
 c[6].textContent=cv.effective===undefined?'–':(cv.requested!==cv.effective?pct(cv.requested)+' → ':'')+pct(cv.effective);
 const i=$('t'+v.ch);if(!editing.has('t'+v.ch)&&document.activeElement!==i)i.value=(cv.effective??v.target)/10;
 i.disabled=$('b'+v.ch).disabled=cv.controlled||!!cv.test;i.title=cv.test?'valve test':cv.controlled?'set by the zone controller':'';

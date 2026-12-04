@@ -512,6 +512,8 @@ void configToJson(const Config &c, JsonObject o, bool secrets)
         vo["max_pct"] = v.max_pct;
         vo["factor_pct"] = v.factor_pct;
         vo["flow_priority"] = v.flow_priority;
+        vo["stroke_lo_pct"] = v.stroke_lo_pct;
+        vo["stroke_hi_pct"] = v.stroke_hi_pct;
     }
 
     o["next_source_id"] = c.next_source_id;
@@ -678,6 +680,8 @@ bool configFromJson(JsonObjectConst o, Config &out, char *err, size_t err_len)
         r.integer("max_pct", v.max_pct, 0, 100);
         r.integer("factor_pct", v.factor_pct, 10, 250);
         r.boolean("flow_priority", v.flow_priority);
+        r.integer("stroke_lo_pct", v.stroke_lo_pct, 0, 90);
+        r.integer("stroke_hi_pct", v.stroke_hi_pct, 10, 100);
         if (!r.ok()) {
             return false;
         }
@@ -782,6 +786,10 @@ bool configValidate(const Config &c, char *err, size_t err_len)
         }
         if (v.min_pct > v.max_pct) {
             setErr(err, err_len, "valve '%s': minimum position above the maximum", v.name);
+            return false;
+        }
+        if (v.stroke_hi_pct < v.stroke_lo_pct + 10u) {
+            setErr(err, err_len, "valve '%s': flow range needs at least 10 %% of stroke", v.name);
             return false;
         }
     }
@@ -936,6 +944,29 @@ void hostnameFrom(const char *name, char *out, size_t len)
     if (w == 0) {
         copyStr(out, len, "vdmot");
     }
+}
+
+uint16_t valveStroke(const ValveConfig &v, uint16_t position)
+{
+    if (position == 0) {
+        return 0; /* closed stays closed */
+    }
+    uint32_t lo = v.stroke_lo_pct * 10u, hi = v.stroke_hi_pct * 10u;
+    uint32_t p = position > 1000u ? 1000u : position;
+    return static_cast<uint16_t>(lo + ((hi - lo) * p + 500u) / 1000u);
+}
+
+uint16_t valvePosition(const ValveConfig &v, uint16_t stroke)
+{
+    uint32_t lo = v.stroke_lo_pct * 10u, hi = v.stroke_hi_pct * 10u;
+    if (stroke <= lo) {
+        return 0;
+    }
+    if (stroke >= hi) {
+        return 1000;
+    }
+    uint32_t span = hi - lo;
+    return static_cast<uint16_t>(((stroke - lo) * 1000u + span / 2u) / span);
 }
 
 } // namespace vdm

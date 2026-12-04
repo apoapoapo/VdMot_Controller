@@ -108,6 +108,9 @@ every 5 minutes (it assumes a hang), which does no harm.
 - Valve test (Overview → *Valve test*): hold *Open* / *Close* to move one
   valve by hand, or use the step buttons; with a flow meter on the
   manifold this shows where the flow starts and where it stops changing.
+  Enter these two strokes as *Flow from* / *Flow to* in Settings →
+  Valves; positions of the valve then cover only this part of the stroke
+  (0 % stays fully closed).
   Approach the same position from above and from below to see the
   play of the valve. *Runs of this valve* shows each run with the counted
   pulses and the pulse intervals (needs the ESP32 and the STM32 firmware

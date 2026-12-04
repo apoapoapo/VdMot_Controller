@@ -266,6 +266,10 @@ void putControl(JsonObject o)
             vo["requested"] = v.requested;
             vo["effective"] = v.effective;
         }
+        if (c.valves[ch].stroke_lo_pct != 0 || c.valves[ch].stroke_hi_pct != 100) {
+            vo["stroke_lo"] = c.valves[ch].stroke_lo_pct;
+            vo["stroke_hi"] = c.valves[ch].stroke_hi_pct;
+        }
     }
 
     JsonArray sources = o.createNestedArray("sources");

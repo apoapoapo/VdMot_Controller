@@ -174,6 +174,22 @@ In `manual` mode every valve takes its own target position from outside.
 | `max_pos` | 100 % | maximum opening |
 | `factor` | 100 % | scaling of the zone output |
 | `flow_priority` | no | preferred valve for the minimum total opening (5) |
+| `stroke_lo_pct` | 0 % | flow range: stroke where the flow starts |
+| `stroke_hi_pct` | 100 % | flow range: stroke where the flow stops rising |
+
+**Flow range.** The STM32 moves in its working range (0 % where the force
+on the valve starts to rise, 100 % at the pin contact). Where the flow
+starts and where it stops rising within that stroke differs from valve to
+valve. With `stroke_lo_pct` / `stroke_hi_pct` (found with the valve test
+below) all positions of the valve — controller output, manual targets,
+MQTT/Home Assistant, `min_pos` / `max_pos` and the flow guard — are in this
+flow range and spread over it before they are sent:
+`stroke = lo + position × (hi − lo)` for positions above 0; position 0 stays
+fully closed (stroke 0). Positions reported by the STM32 are converted back
+(below `lo` → 0 %, above `hi` → 100 %). So the controller works over its
+whole output range instead of a part of it. The valve test and the STM32
+failsafe position (`flow.fallback_pct`) are in the stroke. The overview
+shows the stroke in brackets, the MQTT state carries it as `stroke`.
 
 **Valve test.** The overview page has a valve test for one valve at a
 time, e.g. to find with the manifold's flow meter the range of the stroke
@@ -343,7 +359,7 @@ full every 5 minutes; commands are not retained. Valves are numbered 1…12.
 | `<base>/zone/<zid>/state` | out | `{mode, enabled, setpoint, cool_setpoint, temperature, supply, source, stale, medium, output, action}` |
 | `<base>/zone/<zid>/climate` | out | `online` in mode `control`, `offline` in mode `manual` (informational; the climate entity no longer uses it) |
 | `<base>/zone/<zid>/set` | in | any of `{"setpoint":21.5, "cool_setpoint":24, "enabled":false, "mode":"manual"}`; `enabled` also takes `"on"`/`"off"`/`"heat"`/`"cool"` |
-| `<base>/valve/<n>/state` | out | `{name, zone, position, target, requested, effective, mode, fault, current_ma, controlled}` |
+| `<base>/valve/<n>/state` | out | `{name, zone, position, stroke, target, requested, effective, mode, fault, current_ma, controlled}` (positions in the flow range, `stroke` as the STM32 moves) |
 | `<base>/valve/<n>/set` | in | `{"position":40}` or a plain `40` (valves outside of a controlled zone), `{"calibrate":true}` |
 | `<base>/source/<sid>/state` | out | `{name, value, age, status}` |
 | `<base>/source/<sid>/set` | in | value of an MQTT source without its own topic (plain number) |

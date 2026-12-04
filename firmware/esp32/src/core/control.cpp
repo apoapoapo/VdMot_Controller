@@ -256,7 +256,9 @@ void ControlEngine::updateFromModel(const Model &m, uint32_t now_ms)
     model_valid_ = m.valves_valid;
     for (uint8_t ch = 0; ch < VDM_MAX_CHANNELS; ch++) {
         stm_mode_[ch] = m.valves[ch].mode;
-        stm_target_[ch] = m.valves[ch].target;
+        uint16_t t = m.valves[ch].target;
+        /* the STM32 knows the stroke, the engine the position */
+        stm_target_[ch] = cfg_ != nullptr && t <= 1000 ? valvePosition(cfg_->valves[ch], t) : t;
     }
     if (cfg_ == nullptr) {
         return;
@@ -700,7 +702,8 @@ void ControlEngine::evalValves()
         if (s.test) {
             /* by hand: no limits, not raised by the flow guard */
             s.has_target = test_has_target_;
-            s.requested = s.effective = test_has_target_ ? test_target_ : 0;
+            s.stroke = test_has_target_ ? test_target_ : 0;
+            s.requested = s.effective = valvePosition(v, s.stroke);
             s.eligible = false;
             continue;
         }
@@ -783,6 +786,12 @@ void ControlEngine::tick(uint32_t now_ms)
     }
     evalValves();
     flowGuard();
+    for (uint8_t ch = 0; ch < VDM_MAX_CHANNELS; ch++) {
+        ValveStatus &v = valve_[ch];
+        if (!v.test) {
+            v.stroke = v.has_target ? valveStroke(cfg_->valves[ch], v.effective) : 0;
+        }
+    }
 }
 
 uint8_t ControlEngine::snapshot(PiSnapshot *out, uint8_t max) const

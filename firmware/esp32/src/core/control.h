@@ -6,7 +6,10 @@
  * link model and MQTT values, calls tick() about once per second and sends
  * the effective valve targets to the STM32.
  *
- * Positions: percent for zone outputs, 0.1 % (permille) for valves.
+ * Positions: percent for zone outputs, 0.1 % (permille) for valves. Valve
+ * positions are in the valve's flow range (ValveConfig::stroke_lo_pct/
+ * stroke_hi_pct); only `stroke` and the valve test are in the stroke the
+ * STM32 moves in. Targets read back from the STM32 are converted.
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -60,6 +63,7 @@ struct ValveStatus {
     bool has_target = false;
     uint16_t requested = 0;  /* controller or external command, 0.1 % */
     uint16_t effective = 0;  /* after limits and flow guard, 0.1 % */
+    uint16_t stroke = 0;     /* effective spread over the flow range: sent to the STM32 */
     bool controlled = false; /* member of a zone in mode control */
     bool eligible = false;   /* counts for the flow guard */
     bool test = false;       /* valve test: moved by hand, not by the zone */
@@ -162,7 +166,8 @@ class ControlEngine
     Result setManualTarget(uint8_t ch, uint16_t permille);
 
     /* Valve test: one valve is moved by hand (web), outside of control,
-     * limits and the flow guard. Without a test target the ESP32 sends
+     * limits, the flow guard and the flow range (the test target is the
+     * stroke, to find the flow range). Without a test target the ESP32 sends
      * nothing for it, so it stays where the STM32 stopped it. */
     Result testStart(uint8_t ch);
     void testEnd();

@@ -133,9 +133,9 @@ void sendTargets()
     for (uint8_t ch = 0; ch < VDM_MAX_CHANNELS; ch++) {
         const vdm::ValveStatus &v = g_engine.valve(ch);
         uint16_t bit = static_cast<uint16_t>(1u << ch);
-        if (v.has_target && (!(g_sent_valid & bit) || g_sent[ch] != v.effective)) {
+        if (v.has_target && (!(g_sent_valid & bit) || g_sent[ch] != v.stroke)) {
             cmd.mask |= bit;
-            cmd.targets[ch] = v.effective;
+            cmd.targets[ch] = v.stroke;
         }
     }
     if (cmd.mask == 0 || !sendCommand(cmd)) {
@@ -338,7 +338,7 @@ bool valveTestStep(int delta_permille)
     int32_t base;
     const vdm::ValveStatus &v = g_engine.valve(ch);
     if (v.has_target) {
-        base = v.effective;
+        base = v.stroke;
     } else if (g_model.valves_valid && g_model.valves[ch].actual <= 1000) {
         base = g_model.valves[ch].actual;
     } else {

@@ -366,10 +366,15 @@ void publishStates(bool force)
         d["mode"] = "unknown";
         d["fault"] = "";
         if (g_model.valves_valid) {
+            /* position in the flow range of the valve, stroke as the STM32 moves */
+            const vdm::ValveConfig &vc = c.valves[ch];
             if (s.actual <= 1000) {
-                d["position"] = r1(s.actual / 10.0f);
+                d["position"] = r1(vdm::valvePosition(vc, s.actual) / 10.0f);
+                d["stroke"] = r1(s.actual / 10.0f);
             }
-            d["target"] = r1(s.target / 10.0f);
+            if (s.target <= 1000) {
+                d["target"] = r1(vdm::valvePosition(vc, s.target) / 10.0f);
+            }
             d["mode"] = s.mode <= VDM_MODE_LAST ? kModes[s.mode] : "?";
             d["fault"] = s.fault <= VDM_FAULT_LAST ? kFaults[s.fault] : "?";
             d["current_ma"] = r1(s.current_ma10 / 10.0f);
