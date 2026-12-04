@@ -410,6 +410,8 @@ void handleState()
             const vdm_valve_detail_t &d = m.details[ch];
             o["open_counts"] = d.open_counts;
             o["close_counts"] = d.close_counts;
+            o["top_counts"] = d.top_counts;
+            o["bottom_counts"] = d.bottom_counts;
             o["moves"] = d.moves_total;
             o["calib_age_h"] = d.calib_age_h;
             o["last_fault"] = d.last_fault;

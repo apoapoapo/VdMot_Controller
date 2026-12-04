@@ -23,6 +23,8 @@ static ChannelPersist sampleChannel(uint32_t seed)
     p.moves_since_calib = 17;
     p.moves_total = 123456 + seed;
     p.calibrated = 1;
+    p.top_counts = static_cast<uint16_t>(120 + seed);
+    p.bottom_counts = static_cast<uint16_t>(210 + seed);
     return p;
 }
 
@@ -90,6 +92,8 @@ static void test_roundtrip_all_records(void)
         TEST_ASSERT_EQUAL_UINT32(x.calib_op_hours, p.calib_op_hours);
         TEST_ASSERT_EQUAL_UINT16(x.mean_close_ma10, p.mean_close_ma10);
         TEST_ASSERT_EQUAL_UINT8(1, p.calibrated);
+        TEST_ASSERT_EQUAL_UINT16(x.top_counts, p.top_counts);
+        TEST_ASSERT_EQUAL_UINT16(x.bottom_counts, p.bottom_counts);
     }
 }
 

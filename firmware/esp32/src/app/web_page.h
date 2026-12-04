@@ -431,7 +431,7 @@ c[6].textContent=cv.effective===undefined?'–':(cv.requested!==cv.effective?pct
 const i=$('t'+v.ch);if(!editing.has('t'+v.ch)&&document.activeElement!==i)i.value=(cv.effective??v.target)/10;
 i.disabled=$('b'+v.ch).disabled=cv.controlled||!!cv.test;i.title=cv.test?'valve test':cv.controlled?'set by the zone controller':'';
 if(cv.test)c[3].textContent+=' (test)';
-c[8].textContent=(v.current/10).toFixed(1);c[9].textContent=flags(v.flags);c[10].textContent=(v.open_counts??'')+'/'+(v.close_counts??'');c[11].textContent=v.moves??''});
+c[8].textContent=(v.current/10).toFixed(1);c[9].textContent=flags(v.flags);c[10].textContent=(v.open_counts??'')+'/'+(v.close_counts??'')+(v.top_counts||v.bottom_counts?` (0–100 %: ${v.close_counts-v.top_counts-v.bottom_counts})`:'');c[10].title=v.top_counts||v.bottom_counts?`0 %: ${v.bottom_counts} pulses above the closing endstop (force starts to rise); 100 %: ${v.top_counts} pulses below the open endstop (pin contact)`:'';c[11].textContent=v.moves??''});
 $('ndis').textContent=nDis?`(${nDis})`:'';renderVt(s);
 const srcByRom={};if(CFG)CFG.sources.forEach(x=>{if(x.type==='onewire')srcByRom[x.rom]=x.name});
 $('sensors').innerHTML=s.sensors.map(x=>{const t=x.kind===2||x.kind===3;return `<tr><td>${x.rom}</td><td>${KINDS[x.kind]||x.kind}</td>

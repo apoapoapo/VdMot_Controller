@@ -189,12 +189,45 @@ void ValveManager::stop(uint16_t mask)
 /* Status                                                                  */
 /* ---------------------------------------------------------------------- */
 
+bool ValveManager::hasRange(const Channel &c) const
+{
+    return c.p.calibrated && (c.p.top_counts != 0 || c.p.bottom_counts != 0);
+}
+
+int32_t ValveManager::lowPpm(const Channel &c) const
+{
+    return hasRange(c) ? pulsesToPpm(c.p.bottom_counts, c.p.close_counts) : 0;
+}
+
+int32_t ValveManager::highPpm(const Channel &c) const
+{
+    return hasRange(c) ? kFull - pulsesToPpm(c.p.top_counts, c.p.close_counts) : kFull;
+}
+
+int32_t ValveManager::targetPpm(const Channel &c) const
+{
+    int32_t lo = lowPpm(c);
+    int64_t span = highPpm(c) - lo;
+    return lo + static_cast<int32_t>(span * c.target / VDM_POS_MAX);
+}
+
+uint16_t ValveManager::ppmToPermille(const Channel &c, int32_t ppm) const
+{
+    int32_t lo = lowPpm(c);
+    int32_t span = highPpm(c) - lo;
+    if (span <= 0 || ppm <= lo) {
+        return 0;
+    }
+    int64_t v = (static_cast<int64_t>(ppm - lo) * VDM_POS_MAX + span / 2) / span;
+    return v > VDM_POS_MAX ? static_cast<uint16_t>(VDM_POS_MAX) : static_cast<uint16_t>(v);
+}
+
 uint16_t ValveManager::actualPermille(const Channel &c) const
 {
     if (!c.pos_known) {
         return VDM_POS_UNKNOWN;
     }
-    return static_cast<uint16_t>((c.pos_ppm + 500) / 1000);
+    return ppmToPermille(c, c.pos_ppm);
 }
 
 int32_t ValveManager::livePpm(uint8_t ch) const
@@ -212,6 +245,13 @@ bool ValveManager::wantsMove(const Channel &c) const
 {
     if (!c.p.calibrated || !c.pos_known) {
         return false;
+    }
+    if (hasRange(c)) {
+        int32_t d = targetPpm(c) - c.pos_ppm;
+        d = d < 0 ? -d : d;
+        int32_t step = static_cast<int32_t>(static_cast<int64_t>(highPpm(c) - lowPpm(c)) *
+                                            kMinStep / VDM_POS_MAX);
+        return d >= step;
     }
     if (c.target == 0) {
         return !(c.at_endstop && c.pos_ppm == 0);
@@ -285,7 +325,7 @@ vdm_valve_state_t ValveManager::state(uint8_t ch) const
     s.mode = reportedMode(ch);
     s.flags = flags(ch);
     s.fault = c.mode == VDM_MODE_FAULT ? c.fault : static_cast<uint8_t>(VDM_FAULT_NONE);
-    s.actual = c.pos_known ? static_cast<uint16_t>((livePpm(ch) + 500) / 1000) : VDM_POS_UNKNOWN;
+    s.actual = c.pos_known ? ppmToPermille(c, livePpm(ch)) : static_cast<uint16_t>(VDM_POS_UNKNOWN);
     s.target = c.target;
     if (step_ == Step::Running && job_ch_ == ch) {
         int16_t i = run_.liveCurrentMa10();
@@ -318,6 +358,8 @@ vdm_valve_detail_t ValveManager::detail(uint8_t ch) const
     d.last_move_ms = c.last_move_ms;
     d.calib_retries = c.calib_retries;
     d.last_fault = c.last_fault;
+    d.top_counts = c.p.top_counts;
+    d.bottom_counts = c.p.bottom_counts;
     return d;
 }
 
@@ -337,7 +379,11 @@ void ValveManager::pushCalibrationEvent(uint8_t ch, uint8_t result, uint32_t ope
         cal_count_--;
     }
     uint8_t idx = static_cast<uint8_t>((cal_head_ + cal_count_) % kCalEventQueue);
-    cal_events_[idx] = {ch, result, open_counts, close_counts, retries};
+    cal_events_[idx] = {ch, result, open_counts, close_counts, retries, 0, 0};
+    if (result == 0) {
+        cal_events_[idx].top_counts = ch_[ch].p.top_counts;
+        cal_events_[idx].bottom_counts = ch_[ch].p.bottom_counts;
+    }
     cal_count_++;
 }
 
@@ -599,12 +645,18 @@ bool ValveManager::setupJob(uint8_t ch, Job job)
         run_target_pulses_ = 0;
         break;
     case Job::Reference:
-        /* to the nearer endstop */
-        job_dir_ = c.near_open ? Dir::Open : Dir::Close;
+        /* to the open endstop: a hard stop, and the pin contact is at a
+         * known distance; without a working range to the nearer endstop */
+        job_dir_ = hasRange(c) || c.near_open ? Dir::Open : Dir::Close;
         run_target_pulses_ = 0;
         break;
     case Job::Move:
-        if (c.target == 0) {
+        if (hasRange(c)) {
+            int32_t d = targetPpm(c) - c.pos_ppm;
+            job_dir_ = d > 0 ? Dir::Open : Dir::Close;
+            uint32_t counts = d > 0 ? c.p.open_counts : c.p.close_counts;
+            run_target_pulses_ = ppmToPulses(d > 0 ? d : -d, counts);
+        } else if (c.target == 0) {
             job_dir_ = Dir::Close;
             run_target_pulses_ = 0;
         } else if (c.target == VDM_POS_MAX) {
@@ -885,8 +937,8 @@ void ValveManager::finishMove(const RunResult &r)
     if (r.outcome == RunOutcome::TargetReached) {
         applyPulses(c, job_dir_, r.pulses);
     } else if (r.outcome == RunOutcome::Endstop) {
-        bool expected = (job_dir_ == Dir::Close && c.target == 0) ||
-                        (job_dir_ == Dir::Open && c.target == VDM_POS_MAX);
+        bool expected = !hasRange(c) && ((job_dir_ == Dir::Close && c.target == 0) ||
+                                         (job_dir_ == Dir::Open && c.target == VDM_POS_MAX));
         if (!expected) {
             /* where did we think we were when the endstop was hit? */
             uint32_t counts = job_dir_ == Dir::Open ? c.p.open_counts : c.p.close_counts;
@@ -994,6 +1046,19 @@ bool ValveManager::finishCalibrationStep(const RunResult &r, uint32_t now_ms)
     case CalPhase::Close:
         cal_close_counts_ = r.pulses;
         cal_close_mean_ = r.mean_ma10;
+        /* working range: the closing run started at the open endstop */
+        cal_top_counts_ = 0;
+        cal_bottom_counts_ = 0;
+        /* plausible: 1 % to 20 % (top) and 1 % to 25 % (bottom) of the
+         * stroke; a sharp endstop without a rise gives a few pulses */
+        if (r.settle_pulses != MotorRun::kNone && r.settle_pulses * 100u >= r.pulses &&
+            r.settle_pulses * 5u < r.pulses) {
+            cal_top_counts_ = r.settle_pulses;
+        }
+        if (r.tail_pulses != MotorRun::kNone && r.tail_pulses * 100u >= r.pulses &&
+            r.tail_pulses * 4u < r.pulses) {
+            cal_bottom_counts_ = r.tail_pulses;
+        }
         cal_phase_ = CalPhase::Open;
         job_dir_ = Dir::Open;
         return true;
@@ -1012,6 +1077,8 @@ bool ValveManager::finishCalibrationStep(const RunResult &r, uint32_t now_ms)
     c.p.close_counts = cal_close_counts_;
     c.p.mean_open_ma10 = r.mean_ma10;
     c.p.mean_close_ma10 = cal_close_mean_;
+    c.p.top_counts = cal_top_counts_;
+    c.p.bottom_counts = cal_bottom_counts_;
     c.p.calibrated = 1;
     c.p.calib_op_hours = op_hours_;
     c.p.moves_since_calib = 0;

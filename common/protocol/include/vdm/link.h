@@ -311,6 +311,11 @@ typedef struct {
     uint32_t last_move_ms;
     uint8_t calib_retries;
     uint8_t last_fault;
+    /* working range: pulses from the open endstop down to the pin contact
+     * (100 %) and from the closing endstop up to the rise of the force
+     * (0 %); 0 = not measured, the range is the full stroke */
+    uint16_t top_counts;
+    uint16_t bottom_counts;
 } vdm_valve_detail_t;
 
 typedef struct {
@@ -352,6 +357,8 @@ typedef struct {
     uint32_t open_counts;
     uint32_t close_counts;
     uint8_t retries;
+    uint16_t top_counts; /* working range, see vdm_valve_detail_t */
+    uint16_t bottom_counts;
 } vdm_evt_calibration_t;
 
 /* One motor run (EVT_MOVE), for diagnosing the position tracking. Pulse

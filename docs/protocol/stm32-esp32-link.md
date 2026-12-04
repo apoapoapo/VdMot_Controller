@@ -355,6 +355,19 @@ Request: `channel` (u8). Response:
 | `last_move_ms` | u32 | duration of the last move |
 | `calib_retries` | u8 | retries during the last calibration |
 | `last_fault` | u8 | last fault code (see 5.4), kept after the fault is cleared |
+| `top_counts` | u16 | working range (firmware 2.1): pulses from the open endstop down to the pin contact, measured on the closing run of the calibration (the current reaches the running current); this is 100 % |
+| `bottom_counts` | u16 | pulses from the closing endstop up to where the force on the valve starts to rise; this is 0 % |
+
+With a working range (either value not 0), positions and targets are
+permille of the range between these two points, moves to 0 % and 100 %
+stop there by counting, and the reference run goes to the open endstop
+(a hard stop) instead of the nearer one. Without (calibrated by an older
+firmware, or a valve with a sharp endstop and no free travel) the range is
+the full stroke and 0 % / 100 % run into the endstops. The values are
+taken only if they are between 1 % and 20 % (top) or 25 % (bottom) of the
+closing stroke. The STM32 stores them with the calibration (EEPROM channel
+record layout 2; a record of layout 1 does not load, so the channel is
+calibrated again after the update).
 
 #### `0x20 SET_MOTOR_PARAMS` / `0x21 GET_MOTOR_PARAMS`
 Shared by all channels. Fields:
@@ -537,7 +550,7 @@ was learned again (re-sync, see `EVT_MOVE`).
 |---|---|---|---|
 | `0x80` | `EVT_BOOT` | like the `HELLO` response without status code | after reset, repeated until `HELLO` |
 | `0x81` | `EVT_VALVE` | `ValveState` | on every change of `mode`, `flags` or `fault`; at the end of a move; during a move at most every 500 ms with the current position |
-| `0x82` | `EVT_CALIBRATION` | `channel` u8, `result` u8 (`0` OK, otherwise a `fault` code), `open_counts` u32, `close_counts` u32, `retries` u8 | end of a calibration |
+| `0x82` | `EVT_CALIBRATION` | `channel` u8, `result` u8 (`0` OK, otherwise a `fault` code), `open_counts` u32, `close_counts` u32, `retries` u8, `top_counts` u16, `bottom_counts` u16 (working range, see `GET_VALVE_DETAIL`) | end of a calibration |
 | `0x83` | `EVT_SENSORS` | like the `GET_SENSORS` response without status code | after every measurement cycle; several events if > 12 sensors |
 | `0x84` | `EVT_SENSOR_SCAN_DONE` | `total` u8, `ds18_count` u8, `ds2438_count` u8, `bus_ok` u8 | end of `SENSOR_SCAN` |
 | `0x85` | `EVT_LINK_TIMEOUT` | `failsafe_pos` u16 | `link_timeout_s` expired; sent as soon as the ESP responds again |

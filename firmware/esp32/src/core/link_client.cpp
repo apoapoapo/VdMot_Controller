@@ -810,9 +810,12 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
             char text[96];
             int n;
             if (c.result == VDM_FAULT_NONE) {
-                n = snprintf(text, sizeof(text), "valve %u calibrated: open %lu / close %lu pulses",
+                n = snprintf(text, sizeof(text),
+                             "valve %u calibrated: open %lu / close %lu pulses, 0 %% at +%u, "
+                             "100 %% at -%u",
                              c.channel + 1u, static_cast<unsigned long>(c.open_counts),
-                             static_cast<unsigned long>(c.close_counts));
+                             static_cast<unsigned long>(c.close_counts), c.bottom_counts,
+                             c.top_counts);
             } else {
                 n = snprintf(text, sizeof(text), "valve %u calibration failed: %s", c.channel + 1u,
                              faultName(c.result));

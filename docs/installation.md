@@ -79,7 +79,15 @@ every 5 minutes (it assumes a hang), which does no harm.
 - **Target**: on the very first start there is no stored target, so the
   valves go to the failsafe position **100 % (open)**.
 - After the first calibration a **power cycle must not trigger a new
-  calibration** – only a reference run (close to the endstop) per valve.
+  calibration** – only a reference run per valve (up to the open endstop,
+  then back to the target).
+- **Working range**: on its closing run the calibration measures where the
+  spindle meets the valve pin and where the force on the valve starts to
+  rise before the closing endstop. 0 % is that rise, 100 % the pin
+  contact; the valves are not pressed into the closing endstop in normal
+  operation. The *Strokes open/close* column adds the pulses of the range, its tooltip
+  both points (hover). Updating from a firmware without this calibrates every
+  valve once more.
 - **Failsafe**: if the STM32 hears nothing from the ESP32 for 5 minutes
   (e.g. the ESP32 is being updated or is back on the legacy firmware), it
   opens all valves. To test it without unplugging anything: set a short
@@ -96,7 +104,7 @@ every 5 minutes (it assumes a hang), which does no harm.
   the same type, no *fault*.
 - Moves: set a few targets (e.g. 20 %, 70 %, 45 %, 0 %, 100 %). Does the
   valve move, and does the reported position match? Moves to 0 % and 100 %
-  run into the endstop.
+  stop at the ends of the working range (no endstop).
 - Valve test (Overview → *Valve test*): hold *Open* / *Close* to move one
   valve by hand, or use the step buttons; with a flow meter on the
   manifold this shows where the flow starts and where it stops changing.

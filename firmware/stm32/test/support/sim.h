@@ -7,6 +7,10 @@
  * draws the endstop current and produces no pulses. After the driver is
  * switched off the motor coasts for a few more pulses.
  *
+ * Optionally the load profile of a real valve: above 1 - free_top the
+ * spindle runs free (free_ma10), below ramp_bottom the force on the valve
+ * rises linearly towards the closing endstop (up to ramp_end_ma10 at x = 0).
+ *
  * The simulator also checks the driver sequencing rules.
  */
 #pragma once
@@ -34,6 +38,10 @@ struct Valve {
     int16_t end_ma10 = 600;
     double pulses_per_ms = 0.5;
     uint32_t moves = 0;
+    double free_top = 0; /* 0: no free travel */
+    int16_t free_ma10 = 140;
+    double ramp_bottom = 0; /* 0: no force rise, a sharp endstop */
+    int16_t ramp_end_ma10 = 400;
 };
 
 class Board : public vdm::MotorPort
@@ -143,7 +151,16 @@ class Board : public vdm::MotorPort
         if (atEnd(s)) {
             i = s.end_ma10;
         } else {
-            i = now - enabled_ms < 80 ? 900 : s.run_ma10; /* inrush */
+            i = s.run_ma10;
+            if (s.free_top > 0 && s.x > 1.0 - s.free_top) {
+                i = s.free_ma10;
+            } else if (s.ramp_bottom > 0 && s.x < s.ramp_bottom) {
+                i = static_cast<int16_t>(s.ramp_end_ma10 -
+                                         (s.ramp_end_ma10 - s.run_ma10) * s.x / s.ramp_bottom);
+            }
+            if (now - enabled_ms < 80) {
+                i = 900; /* inrush */
+            }
             acc += s.pulses_per_ms;
             while (acc >= 1.0) {
                 acc -= 1.0;

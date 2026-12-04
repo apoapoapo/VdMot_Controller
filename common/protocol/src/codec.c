@@ -673,6 +673,8 @@ bool vdm_enc_valve_detail(const vdm_valve_detail_t *in, uint8_t *out, size_t cap
     w_u32(&w, in->last_move_ms);
     w_u8(&w, in->calib_retries);
     w_u8(&w, in->last_fault);
+    w_u16(&w, in->top_counts);
+    w_u16(&w, in->bottom_counts);
     return w_done(&w, out_len);
 }
 
@@ -698,6 +700,8 @@ vdm_status_t vdm_dec_valve_detail(const uint8_t *p, size_t len, vdm_valve_detail
     out->last_move_ms = r_u32(&r);
     out->calib_retries = r_u8(&r);
     out->last_fault = r_u8(&r);
+    out->top_counts = r_u16(&r);
+    out->bottom_counts = r_u16(&r);
 
     if (channel != out->state.channel) {
         return channel_err(bad, 0);
@@ -838,6 +842,8 @@ bool vdm_enc_evt_calibration(const vdm_evt_calibration_t *in, uint8_t *out, size
     w_u32(&w, in->open_counts);
     w_u32(&w, in->close_counts);
     w_u8(&w, in->retries);
+    w_u16(&w, in->top_counts);
+    w_u16(&w, in->bottom_counts);
     return w_done(&w, out_len);
 }
 
@@ -853,6 +859,8 @@ vdm_status_t vdm_dec_evt_calibration(const uint8_t *p, size_t len, vdm_evt_calib
     out->open_counts = r_u32(&r);
     out->close_counts = r_u32(&r);
     out->retries = r_u8(&r);
+    out->top_counts = r_u16(&r);
+    out->bottom_counts = r_u16(&r);
     if (out->channel >= VDM_MAX_CHANNELS) {
         return channel_err(bad, 0);
     }

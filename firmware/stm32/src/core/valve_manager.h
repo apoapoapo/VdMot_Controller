@@ -3,18 +3,31 @@
  * motor driver path (only one motor moves at a time).
  *
  * Position model: the position is kept as a fraction of the full stroke in
- * parts per million (0 = closed endstop, 1'000'000 = open endstop). Opening
+ * parts per million (0 = closing endstop, 1'000'000 = open endstop). Opening
  * pulses are scaled with the learned opening stroke, closing pulses with the
  * learned closing stroke, so the mechanical asymmetry of the valve does not
- * cause drift. Moves to 0 % and 100 % always run into the endstop and
- * re-reference the position.
+ * cause drift.
+ *
+ * Working range: the calibration also measures, on its closing run, where
+ * the spindle meets the valve pin (the current reaches the running current,
+ * `top_counts` pulses below the open endstop) and where the force starts to
+ * rise before the closing endstop (`bottom_counts` pulses above it). 0 % is
+ * that rise and 100 % the pin contact; targets and reported positions are
+ * permille of this range, and moves to 0 % and 100 % stop there by counting
+ * instead of running into an endstop. Below the rise the pulse detection is
+ * less reliable (the waveform changes under load), above the contact the
+ * spindle only runs free. Without these points (calibrated by an older
+ * firmware) the range is the full stroke and 0 % / 100 % run into the
+ * endstops as before.
  *
  * Jobs per channel, in order of priority:
  *   DETECT     short opening move (a few pulses) to check the connection
- *   CALIBRATE  open to endstop, close to endstop (count), open (count); ends
- *              fully open, so the heating keeps flowing while other
- *              channels calibrate
- *   REFERENCE  close to endstop to establish the position (after boot)
+ *   CALIBRATE  open to endstop, close to endstop (count, measure the working
+ *              range), open (count); ends fully open, so the heating keeps
+ *              flowing while other channels calibrate
+ *   REFERENCE  to the open endstop to establish the position (after boot):
+ *              a hard stop, and the pin contact is at a known distance.
+ *              Without a working range: to the nearer endstop.
  *   MOVE       go to the target
  *
  * SPDX-License-Identifier: GPL-3.0-only
@@ -40,6 +53,9 @@ struct ChannelPersist {
     uint32_t moves_since_calib = 0;
     uint32_t moves_total = 0;
     uint8_t calibrated = 0;
+    /* working range, pulses from the endstops (0: not measured) */
+    uint16_t top_counts = 0;    /* open endstop down to the pin contact (100 %) */
+    uint16_t bottom_counts = 0; /* closing endstop up to the rise of the force (0 %) */
 };
 
 class ValveManager
@@ -190,6 +206,12 @@ class ValveManager
     }
     uint16_t actualPermille(const Channel &c) const;
     int32_t livePpm(uint8_t ch) const;
+    /* working range in ppm of the full stroke */
+    bool hasRange(const Channel &c) const;
+    int32_t lowPpm(const Channel &c) const;
+    int32_t highPpm(const Channel &c) const;
+    int32_t targetPpm(const Channel &c) const;
+    uint16_t ppmToPermille(const Channel &c, int32_t ppm) const;
     uint8_t reportedMode(uint8_t ch) const;
     uint8_t flags(uint8_t ch) const;
     bool wantsMove(const Channel &c) const;
@@ -251,6 +273,8 @@ class ValveManager
     uint16_t persist_dirty_ = 0;
     uint16_t persist_urgent_ = 0;
     uint32_t cal_close_counts_ = 0;
+    uint16_t cal_top_counts_ = 0;
+    uint16_t cal_bottom_counts_ = 0;
     uint16_t cal_close_mean_ = 0;
     uint32_t last_live_ms_ = 0;
 

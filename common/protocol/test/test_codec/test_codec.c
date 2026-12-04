@@ -331,6 +331,8 @@ static void test_valve_detail(void)
         .last_move_ms = 8300,
         .calib_retries = 2,
         .last_fault = VDM_FAULT_TIMEOUT,
+        .top_counts = 121,
+        .bottom_counts = 210,
     };
     vdm_valve_detail_t d2;
     TEST_ASSERT_TRUE(vdm_enc_valve_detail(&d, buf, sizeof(buf), &n));
@@ -489,7 +491,9 @@ static void test_events(void)
                                .result = VDM_FAULT_NONE,
                                .open_counts = 13754,
                                .close_counts = 10907,
-                               .retries = 1},
+                               .retries = 1,
+                               .top_counts = 121,
+                               .bottom_counts = 210},
                           c2;
     TEST_ASSERT_TRUE(vdm_enc_evt_calibration(&c, buf, sizeof(buf), &n));
     TEST_ASSERT_EQUAL_size_t(VDM_EVT_CALIBRATION_LEN, n);

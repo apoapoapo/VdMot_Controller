@@ -428,6 +428,90 @@ static void test_reference_goes_to_the_nearer_endstop(void)
     TEST_ASSERT_EQUAL_UINT32(0, r2.board.violations);
 }
 
+/* a valve with free spindle travel at the top and a force rise before the
+ * closing endstop, as measured on the real valves */
+static void realisticValve(sim::Valve &v)
+{
+    v.free_top = 0.03;
+    v.ramp_bottom = 0.15;
+    v.pulses_per_ms = 0.25; /* 25 pulses per 100 ms block */
+}
+
+static double mechFor(const sim::Valve &v, uint16_t permille)
+{
+    double lo = v.ramp_bottom;
+    double hi = 1.0 - v.free_top;
+    return lo + (hi - lo) * permille / 1000.0;
+}
+
+static void test_working_range_from_calibration(void)
+{
+    Rig r;
+    realisticValve(r.board.v[0]);
+    r.vm.setTarget(0, 500);
+    TEST_ASSERT_TRUE(r.settle());
+    const vdm::ChannelPersist &p = r.vm.persist(0);
+    /* top: 3 % of the closing stroke; bottom: the part of the rise the
+     * closing run went through (threshold 1.2 x of 20 mA = 24 mA, reached
+     * at x = 0.15 * (1 - 4/20)) */
+    TEST_ASSERT_UINT16_WITHIN(30, 150, p.top_counts);
+    TEST_ASSERT_UINT16_WITHIN(40, 150, p.bottom_counts);
+    vdm_evt_calibration_t evt;
+    TEST_ASSERT_TRUE(r.vm.popCalibrationEvent(evt));
+    TEST_ASSERT_EQUAL_UINT16(p.top_counts, evt.top_counts);
+    TEST_ASSERT_EQUAL_UINT16(p.bottom_counts, evt.bottom_counts);
+    TEST_ASSERT_EQUAL_UINT16(p.bottom_counts, r.vm.detail(0).bottom_counts);
+
+    TEST_ASSERT_UINT16_WITHIN(6, 500, st(r, 0).actual);
+    TEST_ASSERT_DOUBLE_WITHIN(0.012, mechFor(r.board.v[0], 500), r.board.v[0].x);
+
+    /* 0 % stops at the rise, by counting, not in the endstop */
+    r.vm.setTarget(0, 0);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_DOUBLE_WITHIN(0.012, mechFor(r.board.v[0], 0), r.board.v[0].x);
+    TEST_ASSERT_EQUAL_UINT16(0, st(r, 0).actual);
+    TEST_ASSERT_FALSE(st(r, 0).flags & VDM_VFLAG_AT_ENDSTOP);
+    /* 100 % stops at the pin contact */
+    r.vm.setTarget(0, 1000);
+    TEST_ASSERT_TRUE(r.settle());
+    TEST_ASSERT_DOUBLE_WITHIN(0.012, mechFor(r.board.v[0], 1000), r.board.v[0].x);
+    TEST_ASSERT_EQUAL_UINT16(1000, st(r, 0).actual);
+    TEST_ASSERT_EQUAL_UINT32(0, r.board.violations);
+}
+
+static void test_reference_with_working_range_goes_up(void)
+{
+    vdm::ChannelPersist p;
+    {
+        Rig r;
+        realisticValve(r.board.v[0]);
+        r.vm.setTarget(0, 200);
+        TEST_ASSERT_TRUE(r.settle());
+        p = r.vm.persist(0);
+    }
+    TEST_ASSERT_TRUE(p.bottom_counts > 0);
+    /* restart near the closed end: the reference still goes up */
+    Rig r2(0x0000);
+    realisticValve(r2.board.v[0]);
+    r2.vm.restore(0, p);
+    r2.vm.setTarget(0, 200);
+    r2.vm.setPositionHint(0, 200);
+    r2.board.v[0].x = mechFor(r2.board.v[0], 200);
+    r2.vm.setEnabledMask(0x0001);
+    double max_x = 0;
+    double min_x = 1;
+    for (uint32_t k = 0; k < 120000; k++) {
+        r2.step();
+        max_x = fmax(max_x, r2.board.v[0].x);
+        min_x = fmin(min_x, r2.board.v[0].x);
+    }
+    TEST_ASSERT_TRUE(max_x >= 1.0); /* reached the open endstop */
+    TEST_ASSERT_TRUE(min_x > 0.12); /* never into the force rise */
+    TEST_ASSERT_DOUBLE_WITHIN(0.012, mechFor(r2.board.v[0], 200), r2.board.v[0].x);
+    TEST_ASSERT_UINT16_WITHIN(6, 200, st(r2, 0).actual);
+    TEST_ASSERT_EQUAL_UINT32(0, r2.board.violations);
+}
+
 static void test_recalibration_after_moves(void)
 {
     Rig r;
@@ -509,6 +593,8 @@ int main(void)
     RUN_TEST(test_reference_goes_to_the_nearer_endstop);
     RUN_TEST(test_recalibration_after_moves);
     RUN_TEST(test_stop_aborts_and_keeps_position);
+    RUN_TEST(test_working_range_from_calibration);
+    RUN_TEST(test_reference_with_working_range_goes_up);
     RUN_TEST(test_disable_and_psu_off);
     RUN_TEST(test_failsafe_flag);
     return UNITY_END();

@@ -14,7 +14,10 @@ namespace vdm
 namespace
 {
 
-constexpr uint8_t kChannelLen = 25;
+/* layout 2 (with the working range); a record of layout 1 (25 bytes, the
+ * counts as u32) does not load, the channel is calibrated again */
+constexpr uint8_t kChannelLen = 26;
+constexpr uint8_t kChannelLayout = 2;
 constexpr uint8_t kSystemLen = VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN + 2;
 constexpr uint8_t kCountersLen = 8;
 constexpr uint8_t kTargetsLen = 2 * VDM_MAX_CHANNELS;
@@ -160,15 +163,20 @@ bool Storage::loadChannel(uint8_t ch, ChannelPersist &out)
     if (ch >= kChannels || !load(static_cast<uint8_t>(kRecChannel0 + ch), p)) {
         return false;
     }
+    if (p[25] != kChannelLayout) {
+        return false;
+    }
     ChannelPersist c;
-    c.open_counts = get32(&p[0]);
-    c.close_counts = get32(&p[4]);
-    c.mean_open_ma10 = get16(&p[8]);
-    c.mean_close_ma10 = get16(&p[10]);
-    c.calib_op_hours = get32(&p[12]);
-    c.moves_since_calib = get32(&p[16]);
-    c.moves_total = get32(&p[20]);
-    c.calibrated = p[24] ? 1 : 0;
+    c.open_counts = get16(&p[0]);
+    c.close_counts = get16(&p[2]);
+    c.mean_open_ma10 = get16(&p[4]);
+    c.mean_close_ma10 = get16(&p[6]);
+    c.calib_op_hours = get32(&p[8]);
+    c.moves_since_calib = get32(&p[12]);
+    c.moves_total = get32(&p[16]);
+    c.calibrated = p[20] ? 1 : 0;
+    c.top_counts = get16(&p[21]);
+    c.bottom_counts = get16(&p[23]);
     if (c.calibrated && (c.open_counts == 0 || c.close_counts == 0)) {
         c.calibrated = 0;
     }
@@ -221,14 +229,17 @@ void Storage::saveChannel(uint8_t ch, const ChannelPersist &c)
         return;
     }
     uint8_t p[kMaxPayload] = {};
-    put32(&p[0], c.open_counts);
-    put32(&p[4], c.close_counts);
-    put16(&p[8], c.mean_open_ma10);
-    put16(&p[10], c.mean_close_ma10);
-    put32(&p[12], c.calib_op_hours);
-    put32(&p[16], c.moves_since_calib);
-    put32(&p[20], c.moves_total);
-    p[24] = c.calibrated;
+    put16(&p[0], c.open_counts > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(c.open_counts));
+    put16(&p[2], c.close_counts > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(c.close_counts));
+    put16(&p[4], c.mean_open_ma10);
+    put16(&p[6], c.mean_close_ma10);
+    put32(&p[8], c.calib_op_hours);
+    put32(&p[12], c.moves_since_calib);
+    put32(&p[16], c.moves_total);
+    p[20] = c.calibrated;
+    put16(&p[21], c.top_counts);
+    put16(&p[23], c.bottom_counts);
+    p[25] = kChannelLayout;
     queue(static_cast<uint8_t>(kRecChannel0 + ch), p);
 }
 

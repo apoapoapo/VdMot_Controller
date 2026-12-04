@@ -552,7 +552,8 @@ void MotorRun::loadProfile(RunResult &r) const
     uint32_t hi = plateau_ + tol;
     for (uint8_t i = 0; i < st_n_; i++) {
         if (st_ma_[i] >= lo && st_ma_[i] <= hi) {
-            r.settle_pulses = st_p_[i];
+            /* on the plateau from the first block on: nothing to resolve */
+            r.settle_pulses = i == 0 ? 0u : st_p_[i];
             break;
         }
     }
