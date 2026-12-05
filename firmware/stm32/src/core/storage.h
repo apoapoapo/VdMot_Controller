@@ -95,6 +95,7 @@ class Storage
     static Slot slot(uint8_t rec);
 
     bool load(uint8_t rec, uint8_t *payload);
+    uint8_t loaded_len_ = 0; /* payload length of the record load() returned */
     void queue(uint8_t rec, const uint8_t *payload);
     void startNext();
 

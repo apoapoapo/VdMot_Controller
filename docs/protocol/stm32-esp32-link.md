@@ -355,14 +355,58 @@ Request: `channel` (u8). Response:
 | `last_move_ms` | u32 | duration of the last move |
 | `calib_retries` | u8 | retries during the last calibration |
 | `last_fault` | u8 | last fault code (see 5.4), kept after the fault is cleared |
+| `top_counts` | u16 | working range (firmware 2.1): pulses from the open endstop down to the pin contact, measured on the closing run of the calibration (the current reaches the running current); this is 100 % |
+| `bottom_counts` | u16 | pulses from the closing endstop up to where the force on the valve starts to rise; this is 0 % |
+| `iv_open_us` | u16 | typical pulse interval at steady speed while opening (µs), learned from long runs and stored with the calibration; it caps the pulse holdoff of short runs (see Missed pulses); 0 = not known. Firmware 2.1; a detail of 55 bytes (without both fields) is still accepted |
+| `iv_close_us` | u16 | the same while closing |
+
+With a working range (either value not 0), positions and targets are
+permille of the range between these two points, moves to 0 % and 100 %
+stop there by counting, and the reference run goes to the open endstop
+(a hard stop) instead of the nearer one. Without (calibrated by an older
+firmware, or a valve with a sharp endstop and no free travel) the range is
+the full stroke and 0 % / 100 % run into the endstops. The values are
+taken only if they are between 1 % and 20 % (top) or 25 % (bottom) of the
+closing stroke. The STM32 stores them with the calibration (EEPROM channel
+record layout 2, since firmware 2.1 layout 3 with the typical pulse
+intervals; layouts 2 and 3 load, a record of layout 1 does not, so the
+channel is calibrated again after that update).
+
+#### `0x17 REFERENCE` (firmware 2.1)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mask` | u16 | channels to run |
+| `endstop` | u8 | `0` closing endstop, `1` open endstop (other values: `ERR_RANGE`, detail 2) |
+
+A reference run on request, to check the position tracking: the valve runs
+into the given endstop, beyond 0 % / 100 % of the working range. Its
+`EVT_MOVE` (job `1`) carries in `target_pulses` the pulses the STM32
+expected to the endstop from its tracked position (`0` if the position was
+not known), so `pulses − target_pulses` is the drift: negative when closing
+means the valve was more closed than tracked, negative when opening that it
+was more open. The position is then set from the endstop and the valve
+returns to its target. Disabled channels give `ERR_CHANNEL`; the response
+`OK` only means "scheduled".
+
+Every reference run to the closing endstop (also the automatic ones) that
+would start less than 20 % of the stroke above 0 % first opens to that
+point (an `EVT_MOVE` of job `1` that ends with `0` target): in the force
+rise the current is already close to the endstop threshold, and the run
+must learn its running current before the rise. An endstop found more than
+5 % of the stroke before the expected one is not taken at once: the run
+is reported with end `7` (early endstop, with its expected pulses), the
+counted position is kept and the reference run is repeated. A second early
+endstop is accepted; that run reports no expected pulses (`0`), the drift
+is the one of the run before.
 
 #### `0x20 SET_MOTOR_PARAMS` / `0x21 GET_MOTOR_PARAMS`
 Shared by all channels. Fields:
 
 | Field | Type | Range | Default | Meaning |
 |---|---|---|---|---|
-| `endstop_factor_open` | u8 | 11…50 | 17 | endstop detected when the current exceeds `mean × factor/10` (opening) |
-| `endstop_factor_close` | u8 | 11…50 | 17 | as above, while closing |
+| `endstop_factor_open` | u8 | 11…50 | 17 | endstop detected when the current exceeds `running current × factor/10` (opening); the running current of the run is measured from 1.5 s after the inrush blanking on (see the load profile of `EVT_MOVE`), before that the stored mean current of the valve is used |
+| `endstop_factor_close` | u8 | 11…50 | 12 | as above, while closing. The force rises gradually over the last ~15 % of the stroke before the closing endstop; 12 stops about 200 pulses after the rise begins, 17 (the legacy value) about 600 |
 | `endstop_abs_ma` | u16 | 20…300 | 100 | absolute current limit that always triggers an endstop |
 | `inrush_blank_ms` | u16 | 50…1000 | 250 | blanking time for the inrush current |
 | `opencircuit_ma10` | u16 | 5…100 | 20 | below this current "no motor" is assumed (0.1 mA) … |
@@ -370,6 +414,32 @@ Shared by all channels. Fields:
 | `move_timeout_s` | u16 | 10…600 | 120 | maximum duration of a single move |
 | `min_stroke_counts` | u16 | 100…60000 | 2000 | minimum pulses for a valid stroke (HmIP-VdMot on the test board: ~3100–3800) |
 | `max_calib_retries` | u8 | 0…5 | 2 | retries after a failed calibration |
+| `brake_mode` | u8 | 0…3 | 3 | firmware 2.1: stopping at the target, see below |
+| `brake_ms` | u8 | 1…100 | 40 | firmware 2.1: braking time |
+
+Braking (firmware 2.1; default mode 3 / 40 ms, which left about 2 pulses
+of run-out per opening and 2.5–4.5 per closing stop on the test valves): without braking (`0`) the driver is
+only disabled at the target; the motor runs out without current, and as
+the pulses are the ripple of the current, the run-out is not counted
+(measured on valve 4: about 49 pulses per opening and 32 per closing
+stop). `1` (alternate) keeps the driver on and toggles the direction every
+millisecond for `brake_ms`: 0 V on average, so the motor is braked but
+cannot be driven back; edges in this time are ignored. `2` (reverse)
+drives the motor backwards for `brake_ms`; edges in this time are counted
+as coasting pulses of the old direction, so it must be short enough that
+the motor does not turn back. `3` (adaptive reverse) reverses until the
+motor stands: at least 20 ms, and once an edge came while braking it ends
+after no edge for 3 typical pulse intervals (at least 8 ms); `brake_ms` at
+most. Without an edge it brakes for `brake_ms`: the first edge after
+reversing can come ~30 ms late while the motor still runs (valve 6). In both reverse modes
+braking ends after the 5th edge (measured: 2-3 while the motor slows
+down; more mean it turns back). The intervals while braking alternate
+with the revolution pattern (e.g. 9.1 / 4.3 / 6.1 ms), so a shorter one
+is no sign of turning back. The motor current
+is recorded during the braking. A body of 15 bytes (firmware 2.0, without the two fields) is
+accepted and means the default braking; the STM32 also loads a stored
+configuration of firmware 2.0 (with the default braking). A stored
+configuration of a firmware 2.1 test build keeps its brake setting.
 
 Endstop detection: after the inrush blanking the filtered current is
 compared with `mean × factor/10` (capped at `endstop_abs_ma`); 20
@@ -494,6 +564,42 @@ Request: empty. Response:
 #### `0x41 CLEAR_DIAG`
 Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 
+#### `0x42 CAPTURE` (firmware 2.1)
+Request: `channel` u8 (`0xFF` = disarm). Records every pulse edge and the
+motor current of the **next job** of the channel (detection, reference run,
+calibration with all its runs, or move), for offline analysis of the pulse
+detection. `ERR_STATE` while a capture is recording or if the STM32 has no
+capture buffer. Response: `CaptureInfo` (below). Disarming keeps a finished
+capture.
+
+The STM32 has room for 10000 edges and 4000 current samples (one every
+10 ms, filtered current in 0.1 mA, signed) per capture; a longer job sets
+`overflow` and the rest is missing (a full calibration of a valve with
+4500 pulses per stroke fits).
+
+`CaptureInfo` (76 bytes; also the payload of `EVT_CAPTURE`): `seq` u16
+(number of captures since the start), `state` u8 (`0` idle, `1` armed,
+`2` recording, `3` done), `channel` u8 (`0xFF` if idle), `runs` u8,
+`overflow` u8, `edges` u16, `samples` u16, then 6 runs of 11 bytes each:
+`job` u8, `open` u8, `end` u8 (as in `EVT_MOVE`), `from` u16, `to` u16
+(0.1 %), `edge_start` u16, `sample_start` u16 (first edge and sample of the
+run). Only the first `runs` entries are valid.
+
+#### `0x43 GET_CAPTURE` (firmware 2.1)
+Request: `part` u8 (`1` edges, `2` current samples), `offset` u16.
+`ERR_STATE` unless the capture is done, `ERR_RANGE` if `offset` is beyond
+the end. Response: `seq` u16, `part` u8, `offset` u16, `count` u8, then
+`count` entries: edges as `iv_us` u16 + `class` u8 (up to 64), samples as
+i16 (up to 96).
+
+`iv_us` is the time to the previous edge of any kind in µs (`0xFFFF` =
+longer); for the first edge of a run the time since the start of the run
+(1 ms resolution). `class`: `0` counted, `1` ignored (holdoff, start blanking),
+`2` counted and one missed pulse added, `3` counted after switching off,
+`4` ignored after switching off, `5` counted, and the edge two before it
+is taken back (split interval, see below); bit 7 is set where the typical interval
+was learned again (re-sync, see `EVT_MOVE`).
+
 ---
 
 ## 6. Events (STM32 → ESP)
@@ -502,11 +608,150 @@ Request: empty. Resets the counters; uptime and the EEPROM counters are kept.
 |---|---|---|---|
 | `0x80` | `EVT_BOOT` | like the `HELLO` response without status code | after reset, repeated until `HELLO` |
 | `0x81` | `EVT_VALVE` | `ValveState` | on every change of `mode`, `flags` or `fault`; at the end of a move; during a move at most every 500 ms with the current position |
-| `0x82` | `EVT_CALIBRATION` | `channel` u8, `result` u8 (`0` OK, otherwise a `fault` code), `open_counts` u32, `close_counts` u32, `retries` u8 | end of a calibration |
+| `0x82` | `EVT_CALIBRATION` | `channel` u8, `result` u8 (`0` OK, otherwise a `fault` code), `open_counts` u32, `close_counts` u32, `retries` u8, `top_counts` u16, `bottom_counts` u16 (working range, see `GET_VALVE_DETAIL`) | end of a calibration |
 | `0x83` | `EVT_SENSORS` | like the `GET_SENSORS` response without status code | after every measurement cycle; several events if > 12 sensors |
 | `0x84` | `EVT_SENSOR_SCAN_DONE` | `total` u8, `ds18_count` u8, `ds2438_count` u8, `bus_ok` u8 | end of `SENSOR_SCAN` |
 | `0x85` | `EVT_LINK_TIMEOUT` | `failsafe_pos` u16 | `link_timeout_s` expired; sent as soon as the ESP responds again |
 | `0x86` | `EVT_LOG` | `level` u8 (`0` error, `1` warn, `2` info, `3` debug), `text` (UTF-8, ≤ 200 bytes, not null-terminated) | diagnostic messages; the ESP forwards them to syslog or the web UI |
+
+| `0x87` | `EVT_MOVE` | see below (74 bytes) | end of every motor run (move, reference, calibration and detection runs) |
+| `0x88` | `EVT_CAPTURE` | `CaptureInfo`, see `CAPTURE` | a capture starts recording or is done |
+
+`EVT_MOVE` (diagnostics of the position tracking, firmware 2.1): `channel`
+u8, `job` u8 (`0` move, `1` reference, `2` calibration, `3` detection),
+`open` u8 (`1` opening, `0` closing), `end` u8 (`0` target pulses reached,
+`1` endstop, `2` open circuit, `3` overcurrent, `4` timeout, `5` no pulses,
+`6` aborted, `7` early endstop of a reference run, see `REFERENCE`), `from` u16 and `to` u16 (position before and after in 0.1 %,
+`0xFFFF` = unknown), `target` u16 (channel target at the start),
+`target_pulses` u32 (`0` = until the endstop; reference run: the expected
+pulses, see `REFERENCE`), `pulses` u32 (counted while
+driven), `coast_pulses` u16 (counted after switching off), `duration_ms`
+u32, `mean_ma10` u16, `peak_ma10` u16, `iv_min_10us` u16, `iv_mean_10us`
+u16, `iv_max_10us` u16 (pulse intervals while driven, without the first
+two), `iv_short` u16 and `iv_long` u16 (intervals below 1/2 and above 1.6
+times the running average: extra and missed pulses), `rejected` u16
+(edges ignored by the pulse holdoff, see below), `inserted` u16 (missed
+pulses added, see below), `resync` u16 (number of times the typical
+interval was learned again, see below), `pattern_edges` u16 (edges
+checked against the revolution pattern, see below; `0`: it never locked),
+`plateau_ma10` u16, `settle_pulses` u16 and `tail_pulses` u16 (load
+profile, see below; `0xFFFF` if the run was too short), `iv_hist` 11 × u16
+(number of intervals per class of interval / typical interval: < 0.25,
+< 0.5, < 0.75, < 0.875, < 1.125, < 1.25, < 1.5, < 1.75, < 2.25, < 2.75,
+≥ 2.75; the first counted interval only sets the average). The direction
+and the requested pulses are those of the reported run, also within a
+calibration.
+
+Start blanking (firmware 2.1): edges in the first 17 ms after switching
+on are ignored (counted in `rejected`, class `1` in a capture). The step
+of the motor current passes the AC-coupled pulse detector (RC low-pass,
+coupling capacitor, comparator; the STM32 only sees its output) as a false
+edge: measured on closing moves at 7–8 ms and sometimes 10–11 ms (on a
+second board also at 0 and 14 ms), while
+the first commutation from standstill comes after 19–25 ms in both
+directions. Counted, they made every closing move 1–2 pulses short, which
+added up over many small moves (the valve wandered towards open).
+
+Split intervals (firmware 2.1): before the revolution pattern is locked,
+a long interval followed by two short ones (each below 60 % of it,
+together shorter than it) and a long one again is one commutation split
+by an extra edge: the edge between the two short ones is taken back
+(class `5` "merged" in a capture marks the edge at which the split was
+recognised, the extra edge is two before it; counted in `rejected`), and the average interval is set from the merged
+pair. Measured at the start-up of closing moves (e.g. 5.9 / 2.8 + 1.7 /
+5.5 ms, for 20–50 edges, before the holdoff has an average) and under
+load near the closing endstop. Without it a closing move from the open
+end counted about 10 pulses too many (the extra edges, and long intervals
+taken for missed pulses against an average learned from the split parts).
+
+Pulse holdoff (firmware 2.1): once the average pulse interval of a run is
+known (after 8 intervals), an edge that comes less than half the average
+interval after the last counted pulse is ignored. While closing against
+the valve spring the back-EMF detector gives such extra edges (measured:
+3–4 % of the pulses of a closing stroke, none while opening); counting
+them made the closing stroke longer than the opening one and shifted the
+position with every closing move.
+
+Missed pulses (firmware 2.1): the typical interval is the running average
+of the intervals from 0.6 to 1.4 times itself (a counted short part of a
+split interval would lower it, so that the following double interval of a
+missed edge was no longer counted as two). An interval of 1.6 to 2.6 times
+the typical one counts as two pulses (one was missed). One motor gave no
+edge for every fourth commutation while opening (intervals 0.8 / 1.6
+times the plain average) and counted 16 % fewer pulses while opening than
+while closing.
+
+The holdoff (an edge less than half the typical interval after the last
+counted one is ignored) uses at most 1.25 times the typical interval of
+the same valve and direction, learned from runs with at least 108
+intervals: the mean of the intervals 36 to 107 (12 revolutions at steady
+speed, only those that also enter the typical interval), averaged over
+runs (a new run counts one quarter); stored with the calibration of the
+channel (EEPROM, in steps of 50 µs), so it survives a reset. In short steps the typical interval is otherwise learned from the
+slow start and can stay near twice the real one; the shortest
+commutations of every revolution were then ignored (measured on one
+valve: two of six edges per revolution, about 12 pulses per 1 % step
+while closing).
+
+If more than half of the counted intervals of a window of 16 edges are
+below 0.6 times the typical interval (they pass the holdoff because the
+hint caps it, but they do not enter the average), the typical interval is
+set to the hint (without a hint: to their mean). Otherwise the typical
+interval learned from a slow start stays about twice the real one, and a
+missing edge is never added (measured: a closing run with one missing
+edge per revolution counted 17 % too few pulses).
+
+Re-sync of the typical interval (firmware 2.1): the edges after the first
+8 intervals are checked in windows of 16. If at least half of them were
+ignored by the holdoff, the typical interval is about twice the real one
+(learned from a slow start or from missing edges at the start): every real
+pulse is then ignored and the next one looks normal again, so the run
+counted only half the pulses (measured: one closing stroke with 2196
+instead of about 4400 pulses). The mean of the ignored intervals becomes
+the typical interval and the ignored edges of the window are counted. If
+more than half of the intervals of a window are above 1.4 times the
+typical interval, it is too short: the mean of those intervals becomes the
+typical interval and the pulses added in the window are removed again.
+
+Revolution pattern (firmware 2.1): the commutation edges are not evenly
+spaced but repeat with every motor revolution, six intervals of different
+length (measured while closing: 3.1 / 5.2 / 2.5 / 4.4 / 3.3 / 4.4 ms; the
+short one is missing now and then, and under load near the closing
+endstop single intervals split into two edges). A running average cannot
+tell these apart; it counted about 2 % too many pulses on a closing
+stroke. Once two revolutions in a row match (each of six clean intervals
+within 10 % of the one six edges before), every edge is compared with the
+same edge of the revolution before: an edge earlier than 65 % of the
+expected interval is ignored (an extra edge), an interval closer to the
+sum of the next two expected intervals than to the next one counts as two
+pulses (one edge missing), and the expected interval follows each counted
+one. If at least half of a window of 16 edges were ignored, or more than
+half counted twice, the pattern does not fit (the speed changed by a
+factor of two): the window is corrected as in the re-sync above and the
+pattern is learned again. Replayed captures of two valves: closing and
+opening strokes within 0.2 % of each other (before: up to 2.3 %).
+
+Load profile (firmware 2.1): the filtered |I| after the inrush blanking
+is averaged over blocks of 100 ms. `plateau_ma10` is the lowest median of
+three consecutive blocks from 1.5 s after the blanking on (the running
+current); a single block with a dip does not lower it. `settle_pulses` is the
+pulse count at the start of the first block within 5 % of it: closing from
+the open end, the spindle first runs free (lower current) until it meets
+the valve pin; opening from the closed end, the load falls until the pin
+is released. `tail_pulses` counts the pulses from the knee where the
+current starts to rise to the end of the run: the part of a closing stroke
+in which the force on the valve rises until the endstop threshold. The knee
+is found by fitting a flat line followed by a straight rise (least squares,
+knee scanned in steps of 4 pulses) to the means of the last 40 blocks over
+their position in pulses. The level before the knee is fitted locally, so
+the slow waviness of the running current (about ±0.4 mA) and the lowest
+block of the run do not shift it; replayed with added noise and waviness,
+the knee stays within ±30 pulses, where the earlier threshold crossing
+(last block within 5 % of the plateau) jumped by up to 700 pulses. Without
+a rise by 5 % at the end (a move that stops by counting) it is 0.
+
+An ESP that does not
+know the event ignores it.
 
 `EVT_LOG` with level debug is only sent if the ESP enables it via
 `SET_SYSTEM_CONFIG`. An extra field for that is planned for v1.1; v1 only sends

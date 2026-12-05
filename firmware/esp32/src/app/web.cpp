@@ -11,9 +11,11 @@
 #include <math.h>
 #include <time.h>
 
+#include "app/capture_store.h"
 #include "app/control.h"
 #include "app/mqtt.h"
 #include "app/network.h"
+#include "app/ota_guard.h"
 #include "app/settings.h"
 #include "app/shared.h"
 #include "app/web_page.h"
@@ -32,7 +34,7 @@ namespace
 {
 
 WebServer server(80);
-vdm::Model &g_model = *new vdm::Model();  /* copy for the handlers, large: heap */
+vdm::Model &g_model = loopModel();        /* shared main loop copy, see shared.h */
 vdm::Config &g_next = *new vdm::Config(); /* configuration being changed */
 bool g_upload_ok = false;
 String g_upload_error;
@@ -184,6 +186,10 @@ void handleIndex()
     if (!authorized()) {
         return;
     }
+    /* always the page of the running firmware, also after an update:
+     * "no-cache" alone let browsers show the old page from their
+     * back/forward cache */
+    server.sendHeader("Cache-Control", "no-store, must-revalidate");
     server.send_P(200, "text/html", kIndexHtml);
 }
 
@@ -208,6 +214,8 @@ void putMotorParams(JsonObject o, const vdm_motor_params_t &m)
     o["move_timeout_s"] = m.move_timeout_s;
     o["min_stroke_counts"] = m.min_stroke_counts;
     o["max_calib_retries"] = m.max_calib_retries;
+    o["brake_mode"] = m.brake_mode;
+    o["brake_ms"] = m.brake_ms;
 }
 
 /* live values of the room control */
@@ -253,9 +261,16 @@ void putControl(JsonObject o)
         vo["zone"] = c.valves[ch].zone;
         vo["controlled"] = v.controlled;
         vo["eligible"] = v.eligible;
+        if (v.test) {
+            vo["test"] = true;
+        }
         if (v.has_target) {
             vo["requested"] = v.requested;
             vo["effective"] = v.effective;
+        }
+        if (c.valves[ch].stroke_lo_pct != 0 || c.valves[ch].stroke_hi_pct != 100) {
+            vo["stroke_lo"] = c.valves[ch].stroke_lo_pct;
+            vo["stroke_hi"] = c.valves[ch].stroke_hi_pct;
         }
     }
 
@@ -308,6 +323,7 @@ void handleState()
     esp["heap_size"] = ESP.getHeapSize();
     esp["heap_min"] = ESP.getMinFreeHeap();
     esp["heap_block"] = ESP.getMaxAllocHeap();
+    esp["trial_s"] = otaGuardTrialLeft();
     esp_app_desc_t prev;
     if (otherApp(&prev) != nullptr) {
         JsonObject o = esp.createNestedObject("previous");
@@ -336,6 +352,28 @@ void handleState()
     }
     doc["device"] = config().device.name;
     doc["config"] = settingsLoadInfo();
+    doc["move_seq"] = m.move_seq;
+    if (m.capture_valid) {
+        const vdm_capture_info_t &ci = m.capture;
+        JsonObject cap = doc.createNestedObject("capture");
+        static const char *const kStates[] = {"idle", "armed", "recording", "done"};
+        cap["state"] = kStates[ci.state <= VDM_CAPTURE_STATE_LAST ? ci.state : 0];
+        if (ci.channel < VDM_MAX_CHANNELS) {
+            cap["ch"] = ci.channel;
+        }
+        cap["seq"] = ci.seq;
+        cap["runs"] = ci.runs;
+        cap["edges"] = ci.edges;
+        cap["samples"] = ci.samples;
+        cap["overflow"] = ci.overflow != 0;
+        cap["got"] = m.capture_edges_got + m.capture_samples_got;
+        vdm_capture_info_t si;
+        cap["ready"] = m.capture_complete && captureStore().info(si) && si.seq == ci.seq;
+        cap["fetching"] = m.capture_fetching;
+        if (m.capture_error[0] != '\0') {
+            cap["error"] = m.capture_error;
+        }
+    }
 
     JsonObject link = doc.createNestedObject("link");
     link["state"] = vdm::linkStateName(m.state);
@@ -378,6 +416,10 @@ void handleState()
             const vdm_valve_detail_t &d = m.details[ch];
             o["open_counts"] = d.open_counts;
             o["close_counts"] = d.close_counts;
+            o["top_counts"] = d.top_counts;
+            o["bottom_counts"] = d.bottom_counts;
+            o["iv_open_us"] = d.iv_open_us;
+            o["iv_close_us"] = d.iv_close_us;
             o["moves"] = d.moves_total;
             o["calib_age_h"] = d.calib_age_h;
             o["last_fault"] = d.last_fault;
@@ -445,6 +487,7 @@ void handleState()
                static_cast<unsigned>(cap));
     }
     sendJson(doc);
+    otaGuardHealthy(); /* a client got the full state: an update on trial works */
 }
 
 /* the logs of both controllers, entry by entry (chunked), without a large
@@ -477,15 +520,75 @@ void handleLog()
     server.send(200, "application/json", "");
     server.sendContent("[");
     bool first = true;
-    for (uint8_t i = 0; i < g_model.log_count; i++) {
-        sendLogEntry(g_model.log[(g_model.log_head + i) % vdm::Model::kLogSize], "stm", first);
-    }
+    /* both logs are in time order (ESP32 time); merge them, oldest first */
     vdm::LogEntry e; /* one at a time: no copy of the whole log */
-    for (uint8_t i = 0; espLogGet(i, e); i++) {
-        sendLogEntry(e, "esp", first);
+    uint8_t i = 0, j = 0;
+    bool have_esp = espLogGet(j, e);
+    while (i < g_model.log_count || have_esp) {
+        const vdm::LogEntry *stm = i < g_model.log_count
+                                       ? &g_model.log[(g_model.log_head + i) % vdm::Model::kLogSize]
+                                       : nullptr;
+        if (stm != nullptr && (!have_esp || static_cast<int32_t>(stm->ms - e.ms) <= 0)) {
+            sendLogEntry(*stm, "stm", first);
+            i++;
+        } else {
+            sendLogEntry(e, "esp", first);
+            have_esp = espLogGet(++j, e);
+        }
     }
     server.sendContent("]");
     server.sendContent(""); /* end of the chunked answer */
+}
+
+/* reports of the last motor runs (EVT_MOVE), newest first; ?ch= filters */
+void handleMoves()
+{
+    if (!authorized()) {
+        return;
+    }
+    char err[8];
+    readModel(g_model, err, sizeof(err));
+    long ch = server.hasArg("ch") ? server.arg("ch").toInt() : -1;
+    uint32_t now = millis();
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf), "{\"seq\":%lu,\"moves\":[",
+                     static_cast<unsigned long>(g_model.move_seq));
+    server.sendContent(buf, n);
+    bool first = true;
+    for (int i = g_model.move_count - 1; i >= 0; i--) {
+        const vdm::MoveEntry &e = g_model.move(static_cast<uint8_t>(i));
+        const vdm_evt_move_t &m = e.m;
+        if (ch >= 0 && m.channel != ch) {
+            continue;
+        }
+        n = snprintf(
+            buf, sizeof(buf),
+            "%s{\"age_s\":%lu,\"ch\":%u,\"job\":%u,\"open\":%u,\"end\":%u,"
+            "\"from\":%u,\"to\":%u,\"target\":%u,\"target_pulses\":%lu,"
+            "\"pulses\":%lu,\"coast\":%u,\"ms\":%lu,\"mean_ma10\":%u,"
+            "\"peak_ma10\":%u,\"iv_min\":%u,\"iv_mean\":%u,\"iv_max\":%u,"
+            "\"iv_short\":%u,\"iv_long\":%u,\"rejected\":%u,\"inserted\":%u,\"resync\":%u,"
+            "\"pattern\":%u,\"plateau_ma10\":%u,\"settle\":%u,\"tail\":%u,\"hist\":"
+            "[%u,%u,%u,%u,%"
+            "u,%u,%u,%u,%u,%"
+            "u,%u]}",
+            first ? "" : ",", static_cast<unsigned long>((now - e.ms) / 1000u), m.channel, m.job,
+            m.open, m.end, m.from, m.to, m.target, static_cast<unsigned long>(m.target_pulses),
+            static_cast<unsigned long>(m.pulses), m.coast_pulses,
+            static_cast<unsigned long>(m.duration_ms), m.mean_ma10, m.peak_ma10, m.iv_min_10us,
+            m.iv_mean_10us, m.iv_max_10us, m.iv_short, m.iv_long, m.rejected, m.inserted, m.resync,
+            m.pattern_edges, m.plateau_ma10, m.settle_pulses, m.tail_pulses, m.iv_hist[0],
+            m.iv_hist[1], m.iv_hist[2], m.iv_hist[3], m.iv_hist[4], m.iv_hist[5], m.iv_hist[6],
+            m.iv_hist[7], m.iv_hist[8], m.iv_hist[9], m.iv_hist[10]);
+        if (n > 0 && n < static_cast<int>(sizeof(buf))) {
+            server.sendContent(buf, n);
+            first = false;
+        }
+    }
+    server.sendContent("]}");
+    server.sendContent("");
 }
 
 void handleTarget()
@@ -512,6 +615,200 @@ void handleTarget()
         reply(false, "invalid channel or position");
         break;
     }
+}
+
+/* valve test: action=start&ch= | end | open | close | release |
+ * step&delta=<0.1 %> | goto&pos=<%> */
+void handleValveTest()
+{
+    if (!authorized()) {
+        return;
+    }
+    String a = server.arg("action");
+    bool ok = false;
+    const char *err = "no valve test active";
+    if (a == "start") {
+        long ch = server.arg("ch").toInt();
+        ok = server.hasArg("ch") && ch >= 0 && ch < VDM_MAX_CHANNELS &&
+             valveTestStart(static_cast<uint8_t>(ch)) == vdm::ControlEngine::Result::Ok;
+        err = "ch 0..11 required";
+    } else if (a == "end") {
+        valveTestEnd();
+        ok = true;
+    } else if (a == "open" || a == "close") {
+        ok = valveTestMove(a == "open" ? 1 : -1);
+    } else if (a == "release") {
+        ok = valveTestRelease();
+    } else if (a == "step") {
+        long d = server.arg("delta").toInt();
+        if (d < -1000 || d > 1000) {
+            err = "delta -1000..1000 (0.1 %) required";
+        } else {
+            ok = valveTestStep(static_cast<int>(d));
+            err = "no valve test active or position unknown";
+        }
+    } else if (a == "goto") {
+        float pos = server.arg("pos").toFloat();
+        if (!server.hasArg("pos") || pos < 0.0f || pos > 100.0f) {
+            err = "pos 0..100 required";
+        } else {
+            ok = valveTestGoto(static_cast<uint16_t>(pos * 10.0f + 0.5f));
+        }
+    } else {
+        err = "unknown action";
+    }
+    reply(ok, err);
+}
+
+/* run capture: ch=<0..11> arms the next job of the channel, ch=off disarms,
+ * ch=fetch fetches the finished capture again */
+void handleCapture()
+{
+    if (!authorized()) {
+        return;
+    }
+    String a = server.arg("ch");
+    long ch = a.toInt();
+    if (a == "fetch") {
+        reply(command(CommandType::CaptureFetch), "queue full");
+        return;
+    }
+    if (a == "off") {
+        ch = VDM_CAPTURE_OFF;
+    } else if (!server.hasArg("ch") || ch < 0 || ch >= VDM_MAX_CHANNELS) {
+        reply(false, "ch 0..11 or off required");
+        return;
+    }
+    reply(command(CommandType::CaptureArm, 0, static_cast<uint8_t>(ch)), "queue full");
+}
+
+const char *edgeClass(uint8_t c)
+{
+    switch (c & 0x7Fu) {
+    case VDM_EDGE_COUNTED:
+        return "counted";
+    case VDM_EDGE_IGNORED:
+        return "ignored";
+    case VDM_EDGE_ADDED:
+        return "added";
+    case VDM_EDGE_COAST:
+        return "coast";
+    case VDM_EDGE_COAST_IGNORED:
+        return "coast_ignored";
+    case VDM_EDGE_MERGED:
+        return "merged";
+    default:
+        return "?";
+    }
+}
+
+void csvPos(char *out, size_t len, uint16_t p)
+{
+    if (p == VDM_POS_UNKNOWN) {
+        snprintf(out, len, "?");
+    } else {
+        snprintf(out, len, "%u.%u", p / 10u, p % 10u);
+    }
+}
+
+/* the last complete capture as CSV: runs, edges, current */
+void handleCaptureCsv()
+{
+    if (!authorized()) {
+        return;
+    }
+    vdm_capture_info_t ci;
+    if (!captureStore().info(ci)) {
+        server.send(404, "text/plain", "no capture");
+        return;
+    }
+    static const char *const kJobs[] = {"move", "reference", "calibration", "detection"};
+    static const char *const kEnds[] = {"target",  "endstop",   "open_circuit", "overcurrent",
+                                        "timeout", "no_pulses", "aborted",      "early_endstop"};
+    char name[64];
+    snprintf(name, sizeof(name), "attachment; filename=\"capture_valve%u_%u.csv\"", ci.channel + 1u,
+             ci.seq);
+    server.sendHeader("Content-Disposition", name);
+    server.sendHeader("Cache-Control", "no-cache");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv", "");
+    static char buf[1536];
+    int n = snprintf(buf, sizeof(buf),
+                     "# VdMot run capture\n# seq,valve,runs,edges,samples,overflow,sample_ms\n"
+                     "# %u,%u,%u,%u,%u,%u,%u\n\nruns\nrun,job,dir,end,from,to,edge_start,"
+                     "sample_start\n",
+                     ci.seq, ci.channel + 1u, ci.runs, ci.edges, ci.samples, ci.overflow,
+                     VDM_CAPTURE_SAMPLE_MS);
+    server.sendContent(buf, n);
+    for (uint8_t r = 0; r < ci.runs; r++) {
+        const vdm_capture_run_t &run = ci.run[r];
+        char from[8], to[8];
+        csvPos(from, sizeof(from), run.from);
+        csvPos(to, sizeof(to), run.to);
+        n = snprintf(buf, sizeof(buf), "%u,%s,%s,%s,%s,%s,%u,%u\n", r,
+                     run.job <= VDM_JOB_LAST ? kJobs[run.job] : "?", run.open ? "open" : "close",
+                     run.end <= VDM_RUN_LAST ? kEnds[run.end] : "?", from, to, run.edge_start,
+                     run.sample_start);
+        server.sendContent(buf, n);
+    }
+
+    /* edges: t_us since the start of the run (sum of the intervals) */
+    server.sendContent("\nedges\nrun,index,t_us,iv_us,class,resync\n");
+    constexpr uint16_t kBatch = 32;
+    uint16_t iv[kBatch];
+    uint8_t cls[kBatch];
+    uint8_t run = 0;
+    uint32_t t = 0;
+    for (uint16_t off = 0; off < ci.edges;) {
+        uint16_t got = captureStore().edges(ci.seq, off, kBatch, iv, cls);
+        if (got == 0) {
+            server.sendContent("# aborted: a new capture arrived\n");
+            break;
+        }
+        n = 0;
+        for (uint16_t k = 0; k < got; k++) {
+            uint16_t i = static_cast<uint16_t>(off + k);
+            while (run + 1u < ci.runs && i >= ci.run[run + 1u].edge_start) {
+                run++;
+                t = 0;
+            }
+            if (run < ci.runs && i == ci.run[run].edge_start) {
+                t = 0;
+            }
+            t += iv[k];
+            n += snprintf(buf + n, sizeof(buf) - n, "%u,%u,%lu,%u,%s,%u\n", run, i,
+                          static_cast<unsigned long>(t), iv[k], edgeClass(cls[k]),
+                          (cls[k] & VDM_EDGE_RESYNC_FLAG) ? 1u : 0u);
+        }
+        server.sendContent(buf, n);
+        off = static_cast<uint16_t>(off + got);
+    }
+
+    server.sendContent("\ncurrent\nrun,index,t_ms,ma\n");
+    int16_t ma[kBatch];
+    run = 0;
+    for (uint16_t off = 0; off < ci.samples;) {
+        uint16_t got = captureStore().samples(ci.seq, off, kBatch, ma);
+        if (got == 0) {
+            server.sendContent("# aborted: a new capture arrived\n");
+            break;
+        }
+        n = 0;
+        for (uint16_t k = 0; k < got; k++) {
+            uint16_t i = static_cast<uint16_t>(off + k);
+            while (run + 1u < ci.runs && i >= ci.run[run + 1u].sample_start) {
+                run++;
+            }
+            uint16_t first = run < ci.runs ? ci.run[run].sample_start : 0;
+            int v = ma[k];
+            n += snprintf(buf + n, sizeof(buf) - n, "%u,%u,%lu,%s%d.%d\n", run, i,
+                          static_cast<unsigned long>((i - first + 1u) * VDM_CAPTURE_SAMPLE_MS),
+                          v < 0 ? "-" : "", abs(v) / 10, abs(v) % 10);
+        }
+        server.sendContent(buf, n);
+        off = static_cast<uint16_t>(off + got);
+    }
+    server.sendContent("");
 }
 
 /* --- configuration ------------------------------------------------------ */
@@ -568,12 +865,16 @@ void handleConfigSection()
     }
     char err[128];
     {
-        /* freed before saving, which needs its own buffers */
-        DynamicJsonDocument in(16384);
-        if (!docAllocated(in, 16384)) {
+        /* freed before saving, which needs its own buffers; sized from the
+         * request (a section is usually small) */
+        const String &body = server.arg("plain");
+        size_t want = body.length() * 4u + 1024u;
+        want = want < 16384u ? want : 16384u;
+        DynamicJsonDocument in(want);
+        if (!docAllocated(in, want)) {
             return;
         }
-        DeserializationError e = deserializeJson(in, server.arg("plain"));
+        DeserializationError e = deserializeJson(in, body);
         if (e) {
             reply(false, String("invalid JSON: ") + e.c_str());
             return;
@@ -635,6 +936,65 @@ bool argTemp(const char *name, float lo, float hi, float &out, String &err)
     }
     out = roundf(v * 10.0f) / 10.0f;
     return true;
+}
+
+/* 1-Wire calibration: POST action=start&minutes=N | stop; GET the statistics */
+void handleCalibrationPost()
+{
+    if (!authorized()) {
+        return;
+    }
+    String a = server.arg("action");
+    if (a == "start") {
+        long min = server.arg("minutes").toInt();
+        if (min < 1 || min > 120) {
+            reply(false, "minutes 1..120 required");
+            return;
+        }
+        sensorCalibrationStart(static_cast<uint32_t>(min) * 60u);
+        reply(true);
+    } else if (a == "stop") {
+        sensorCalibrationStop();
+        reply(true);
+    } else {
+        reply(false, "action start or stop required");
+    }
+}
+
+void handleCalibrationGet()
+{
+    if (!authorized()) {
+        return;
+    }
+    const vdm::SensorCalibration &c = sensorCalibration();
+    size_t cap = 512 + vdm::SensorCalibration::kMaxSensors * 192u;
+    DynamicJsonDocument doc(cap);
+    if (!docAllocated(doc, cap)) {
+        return;
+    }
+    static const char *const kStates[] = {"idle", "running", "done"};
+    doc["state"] = kStates[static_cast<uint8_t>(c.state())];
+    doc["elapsed_s"] = c.elapsedMs(millis()) / 1000u;
+    doc["duration_s"] = c.durationMs() / 1000u;
+    doc["cycles"] = c.cycles();
+    JsonArray a = doc.createNestedArray("sensors");
+    for (uint8_t i = 0; i < c.count(); i++) {
+        const vdm::SensorCalibration::Stat &s = c.stat(i);
+        JsonObject o = a.createNestedObject();
+        o["rom"] = romString(s.rom);
+        o["kind"] = s.kind;
+        o["samples"] = s.samples;
+        if (s.samples) {
+            o["mean"] = roundf(s.mean() * 1000.0f) / 1000.0f;
+            o["min"] = s.min;
+            o["max"] = s.max;
+        }
+        o["dev_samples"] = s.dev_samples;
+        if (s.dev_samples) {
+            o["dev"] = roundf(s.deviation() * 1000.0f) / 1000.0f;
+        }
+    }
+    sendJson(doc);
 }
 
 /* setpoints, mode and on/off of one zone; all values are checked first */
@@ -751,7 +1111,12 @@ void handleMotorParams()
     vdm_motor_params_t &m = c.motor;
     uint8_t buf[VDM_MOTOR_PARAMS_LEN];
     size_t n;
-    if (!argU8("endstop_factor_open", m.endstop_factor_open) ||
+    /* brake: optional, the default if missing */
+    m.brake_mode = vdm_motor_params_default.brake_mode;
+    m.brake_ms = vdm_motor_params_default.brake_ms;
+    if ((server.hasArg("brake_mode") && !argU8("brake_mode", m.brake_mode)) ||
+        (server.hasArg("brake_ms") && !argU8("brake_ms", m.brake_ms)) ||
+        !argU8("endstop_factor_open", m.endstop_factor_open) ||
         !argU8("endstop_factor_close", m.endstop_factor_close) ||
         !argU16("endstop_abs_ma", m.endstop_abs_ma) ||
         !argU16("inrush_blank_ms", m.inrush_blank_ms) ||
@@ -888,6 +1253,7 @@ void handleEspUploadDone()
 {
     reply(g_upload_ok, g_upload_error.length() ? g_upload_error : String("update failed"));
     if (g_upload_ok) {
+        otaGuardArm();
         espLog(VDM_LOG_INFO, "ESP32 update written, restarting");
     } else {
         espLog(VDM_LOG_ERROR, "ESP32 update failed: %s", g_upload_error.c_str());
@@ -895,6 +1261,110 @@ void handleEspUploadDone()
     if (g_upload_ok) {
         g_reboot_at = millis() + 1000;
     }
+}
+
+/* debug: any request to the STM32. msg=<id> (decimal or 0x..),
+ * payload=<hex> (optional, at most 40 bytes). Waits up to 1.5 s for the
+ * answer; the main loop is blocked meanwhile. The answer is processed by
+ * the link client like a normal one as well. */
+void handleDebugStm32()
+{
+    if (!authorized()) {
+        return;
+    }
+    char *end = nullptr;
+    String ms = server.arg("msg");
+    long msg = strtol(ms.c_str(), &end, 0);
+    if (ms.length() == 0 || *end != '\0' || msg < 1 || msg >= VDM_EVT_BOOT) {
+        reply(false, "msg 1..0x7F required");
+        return;
+    }
+    Command c{};
+    c.type = CommandType::RawRequest;
+    c.channel = static_cast<uint8_t>(msg);
+    String hex = server.arg("payload");
+    uint8_t nib = 0;
+    bool half = false;
+    for (size_t i = 0; i < hex.length(); i++) {
+        char ch = hex[i];
+        if (ch == ' ' || ch == ':' || ch == '-') {
+            continue;
+        }
+        int v = isdigit(static_cast<unsigned char>(ch)) ? ch - '0'
+                : (ch >= 'a' && ch <= 'f')              ? ch - 'a' + 10
+                : (ch >= 'A' && ch <= 'F')              ? ch - 'A' + 10
+                                                        : -1;
+        if (v < 0 || (!half && c.raw_len == sizeof(c.raw))) {
+            reply(false, "payload: hex bytes, at most 40");
+            return;
+        }
+        if (half) {
+            c.raw[c.raw_len++] = static_cast<uint8_t>(nib << 4 | v);
+        } else {
+            nib = static_cast<uint8_t>(v);
+        }
+        half = !half;
+    }
+    if (half) {
+        reply(false, "payload: odd number of hex digits");
+        return;
+    }
+    static uint16_t next_id = 0;
+    next_id = static_cast<uint16_t>(next_id + 1u == 0 ? 1u : next_id + 1u);
+    c.value = next_id;
+    if (!sendCommand(c)) {
+        reply(false, "queue full");
+        return;
+    }
+    char err[8];
+    uint32_t start = millis();
+    bool done = false;
+    while (millis() - start < 1500) {
+        delay(10);
+        readModel(g_model, err, sizeof(err));
+        if (g_model.raw.id == next_id) {
+            done = true;
+            break;
+        }
+    }
+    StaticJsonDocument<1024> doc;
+    doc["msg"] = msg;
+    if (!done || !g_model.raw.answered) {
+        doc["ok"] = false;
+        doc["error"] = done ? "no answer after all retries" : "no answer within 1.5 s";
+        sendJson(doc);
+        return;
+    }
+    const vdm::RawResponse &rr = g_model.raw;
+    static const char *const kStatus[] = {"ok",           "unknown message", "bad length",
+                                          "out of range", "invalid channel", "busy",
+                                          "wrong state",  "storage error",   "not ready"};
+    char buf[2 * VDM_PAYLOAD_MAX + 1];
+    for (uint8_t i = 0; i < rr.len; i++) {
+        snprintf(buf + 2 * i, 3, "%02x", rr.payload[i]);
+    }
+    buf[2 * rr.len] = '\0';
+    uint8_t st = rr.len > 0 ? rr.payload[0] : 0xFF;
+    doc["ok"] = true;
+    doc["status"] = st;
+    doc["status_name"] = st < sizeof(kStatus) / sizeof(kStatus[0]) ? kStatus[st]
+                         : st == VDM_ERR_INTERNAL                  ? "internal error"
+                                                                   : "?";
+    doc["response"] = buf; /* [status] [detail]? [body]? */
+    sendJson(doc);
+}
+
+/* no authentication: used by the update self-test (app/ota_guard); also
+ * checks that the heap still has a block for the state document */
+void handleHealth()
+{
+    void *p = malloc(16384);
+    if (p == nullptr) {
+        server.send(503, "text/plain", "low memory");
+        return;
+    }
+    free(p);
+    server.send(200, "text/plain", "ok");
 }
 
 /* the other OTA slot: after an update it still holds the previous firmware */
@@ -942,8 +1412,27 @@ void webBegin()
     server.on("/", HTTP_GET, handleIndex);
     server.on("/api/state", HTTP_GET, handleState);
     server.on("/api/log", HTTP_GET, handleLog);
+    server.on("/api/onewire/calibration", HTTP_GET, handleCalibrationGet);
+    server.on("/api/onewire/calibration", HTTP_POST, handleCalibrationPost);
     server.on("/api/target", HTTP_POST, handleTarget);
+    server.on("/api/valvetest", HTTP_POST, handleValveTest);
+    server.on("/api/moves", HTTP_GET, handleMoves);
+    server.on("/api/capture", HTTP_POST, handleCapture);
+    server.on("/api/capture.csv", HTTP_GET, handleCaptureCsv);
     server.on("/api/calibrate", HTTP_POST, [] { handleMaskCommand(CommandType::Calibrate); });
+    server.on("/api/reference", HTTP_POST, [] {
+        if (!authorized()) {
+            return;
+        }
+        uint16_t mask;
+        String es = server.arg("endstop");
+        if (!channelMask(mask) || (es != "open" && es != "close")) {
+            reply(false, "ch (0..11 or all) and endstop (open or close) required");
+            return;
+        }
+        uint8_t e = es == "open" ? VDM_REF_OPEN : VDM_REF_CLOSE;
+        reply(command(CommandType::Reference, mask, e), "queue full");
+    });
     server.on("/api/detect", HTTP_POST, [] { handleMaskCommand(CommandType::Detect); });
     server.on("/api/stop", HTTP_POST, [] { handleMaskCommand(CommandType::Stop); });
     server.on("/api/scan", HTTP_POST, [] { handleSimple(CommandType::SensorScan); });
@@ -972,6 +1461,8 @@ void webBegin()
     server.on("/api/esp/firmware", HTTP_POST, handleEspUploadDone, handleEspUploadData);
     server.on("/api/reboot", HTTP_POST, handleReboot);
     server.on("/api/esp/rollback", HTTP_POST, handleRollback);
+    server.on("/api/health", HTTP_GET, handleHealth);
+    server.on("/api/debug/stm32", HTTP_POST, handleDebugStm32);
     server.onNotFound([] { server.send(404, "text/plain", "not found"); });
     server.begin();
 }

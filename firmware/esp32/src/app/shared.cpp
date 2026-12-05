@@ -63,6 +63,12 @@ void publishModel(const vdm::Model &m, const char *last_error)
     strlcpy(g_error, last_error, sizeof(g_error));
 }
 
+vdm::Model &loopModel()
+{
+    static vdm::Model *m = new vdm::Model(); /* large: heap, allocated once */
+    return *m;
+}
+
 bool readModel(vdm::Model &out, char *last_error, size_t err_len)
 {
     Lock l;

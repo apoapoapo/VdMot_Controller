@@ -118,7 +118,18 @@ struct ValveConfig {
     uint8_t max_pct = 100;
     uint8_t factor_pct = 100;
     bool flow_priority = false;
+    /* Flow range: the stroke (in % of the working range the STM32 moves in)
+     * where the flow starts and where it stops rising. Positions 0..100 %
+     * of the control, the commands and the limits are spread over it; 0 %
+     * stays fully closed. 0/100: the stroke is the position. */
+    uint8_t stroke_lo_pct = 0;
+    uint8_t stroke_hi_pct = 100;
 };
+
+/* position (0.1 %, flow range) -> stroke sent to the STM32 (0.1 %) */
+uint16_t valveStroke(const ValveConfig &v, uint16_t position);
+/* stroke reported by the STM32 -> position; below the start 0, above the end 100 % */
+uint16_t valvePosition(const ValveConfig &v, uint16_t stroke);
 
 struct Config {
     uint16_t version = kConfigVersion;

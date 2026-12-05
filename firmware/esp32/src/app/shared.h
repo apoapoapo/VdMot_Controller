@@ -20,6 +20,7 @@ enum class CommandType : uint8_t {
     SetTarget,
     SetTargets, /* mask + targets[] */
     Calibrate,
+    Reference, /* value: mask, channel: vdm_ref_endstop_t */
     Detect,
     Stop,
     SetChannels,
@@ -30,6 +31,9 @@ enum class CommandType : uint8_t {
     HardResetStm32, /* NRST pulse */
     FlashStm32,     /* image in LittleFS, see kStm32ImagePath */
     PauseLink,      /* value: seconds, 0 = resume */
+    CaptureArm,     /* channel, VDM_CAPTURE_OFF = disarm */
+    CaptureFetch,   /* fetch the finished capture again */
+    RawRequest,     /* debug: channel = message id, raw[raw_len], value = id */
 };
 
 struct Command {
@@ -40,6 +44,8 @@ struct Command {
     uint16_t targets[VDM_MAX_CHANNELS];
     vdm_system_config_t sys;
     vdm_motor_params_t motor;
+    uint8_t raw_len;
+    uint8_t raw[40];
 };
 
 struct UpdateStatus {
@@ -59,6 +65,10 @@ bool receiveCommand(Command &c); /* link task, non-blocking */
 void publishModel(const vdm::Model &m, const char *last_error);
 /* copies the latest model; returns false before the first publish */
 bool readModel(vdm::Model &out, char *last_error, size_t err_len);
+/* one copy of the model for everything in the main loop (web, control,
+ * MQTT publishing): each user refreshes it with readModel() before use.
+ * Main loop task only. */
+vdm::Model &loopModel();
 
 void setUpdateStatus(const UpdateStatus &s);
 UpdateStatus updateStatus();

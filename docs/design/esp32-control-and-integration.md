@@ -92,7 +92,34 @@ Each source has:
 click. Sources do not need to belong to a zone (e.g. the supply
 temperature).
 
-### 3.1 Stale values
+### 3.1 Calibration of 1-Wire sensors
+
+For the offsets of the 1-Wire sensors the web page has a calibration run
+(System → 1-Wire bus): all sensors lie together in a water bath, the
+ESP32 counts every new reading of every temperature sensor for the chosen
+time (min, max, mean; raw values without offsets). During the run the
+STM32's 1-Wire interval is set to 5 s; the previous interval is kept in
+RTC RAM and set back when the run ends, also after an ESP32 restart in
+between. The interval and the failsafe position are sent in one
+`SetSystemConfig`, so they do not overwrite each other.
+
+The STM32 converts all sensors at the same time, so readings less than
+2.5 s apart form one measurement cycle. Per cycle the ESP32 takes the
+median of all sensors (each corrected by its deviation so far, so a sensor
+that misses a cycle does not shift it) and adds every sensor's difference
+to it. The mean of these differences is the sensor's *deviation*; it does
+not depend on the water temperature drifting during the run.
+
+The page proposes per sensor:
+- without a reference: offset `−deviation` (the sensors are matched to
+  each other);
+- with a reference temperature (reference thermometer, or ice water at
+  0 °C): offset `reference − mean`; the water has to stay steady.
+
+"Apply" writes the offsets of the checked sensors into the 1-Wire sources;
+sensors that are no source yet get their offset when they are added.
+
+### 3.2 Stale values
 
 A value is stale if **no new value arrived** for `max_age_s`; for 1-Wire
 this means no successful read. Defaults:
@@ -147,6 +174,56 @@ In `manual` mode every valve takes its own target position from outside.
 | `max_pos` | 100 % | maximum opening |
 | `factor` | 100 % | scaling of the zone output |
 | `flow_priority` | no | preferred valve for the minimum total opening (5) |
+| `stroke_lo_pct` | 0 % | flow range: stroke where the flow starts |
+| `stroke_hi_pct` | 100 % | flow range: stroke where the flow stops rising |
+
+**Flow range.** The STM32 moves in its working range (0 % where the force
+on the valve starts to rise, 100 % at the pin contact). Where the flow
+starts and where it stops rising within that stroke differs from valve to
+valve. With `stroke_lo_pct` / `stroke_hi_pct` (found with the valve test
+below) all positions of the valve — controller output, manual targets,
+MQTT/Home Assistant, `min_pos` / `max_pos` and the flow guard — are in this
+flow range and spread over it before they are sent:
+`stroke = lo + position × (hi − lo)` for positions above 0; position 0 stays
+fully closed (stroke 0). Positions reported by the STM32 are converted back
+(below `lo` → 0 %, above `hi` → 100 %). So the controller works over its
+whole output range instead of a part of it. The valve test and the STM32
+failsafe position (`flow.fallback_pct`) are in the stroke. The overview
+shows the stroke in brackets, the MQTT state carries it as `stroke`.
+
+**Valve test.** The overview page has a valve test for one valve at a
+time, e.g. to find with the manifold's flow meter the range of the stroke
+in which the flow actually changes. While the test runs, the valve is
+taken out of its zone, its limits and the flow guard. "Open" / "Close"
+move it while the button is held (the target 100 % / 0 % is sent, releasing
+sends `Stop`, after which the STM32 keeps the position it reached); step
+buttons move it by ±0.5, 1 or 5 % from the current target. The STM32
+skips moves below 0.5 %. The test ends by hand or 30 min after the last
+action; the valve then returns to its zone or manual target.
+
+Below the buttons the page lists the last runs of the selected valve (also
+without a running test) as reported by
+the STM32 (`EVT_MOVE`, see the protocol): position before and after,
+pulses counted while driven and while coasting, the requested pulses,
+duration, current and the pulse intervals with counts of suspiciously
+short and long ones. This is meant for checking the position tracking.
+The ESP32 keeps the last 32 runs of all valves (`GET /api/moves?ch=`).
+
+*Record a job* arms a capture on the STM32 (`CAPTURE`, `POST
+/api/capture` with `ch=` or `ch=off`) for the next job of the selected
+valve: every pulse edge with its interval and how it was counted, and the
+motor current every 10 ms. When the job is done (`EVT_CAPTURE`) the link
+task fetches the data in chunks (`GET_CAPTURE`, about 200 requests, a few
+seconds) into a file on LittleFS (`/capture.bin`, about 38 KB; RAM
+is too tight for it); the state and the
+progress are in `/api/state` (`capture`). `GET /api/capture.csv` returns
+the last complete capture with three sections: the runs, the edges (run,
+index, time since the start of the run, interval, class, re-sync) and the
+current (run, index, time, mA). This is meant for replaying the pulse
+detection offline. A failed fetch is logged and shown with a *Fetch
+again* button (`ch=fetch`); after an ESP32 restart the link task asks the
+STM32 for a finished capture (`CAPTURE` with `0xFF`, which keeps it) and
+fetches it.
 
 ### 4.4 Controller
 
@@ -282,7 +359,7 @@ full every 5 minutes; commands are not retained. Valves are numbered 1…12.
 | `<base>/zone/<zid>/state` | out | `{mode, enabled, setpoint, cool_setpoint, temperature, supply, source, stale, medium, output, action}` |
 | `<base>/zone/<zid>/climate` | out | `online` in mode `control`, `offline` in mode `manual` (informational; the climate entity no longer uses it) |
 | `<base>/zone/<zid>/set` | in | any of `{"setpoint":21.5, "cool_setpoint":24, "enabled":false, "mode":"manual"}`; `enabled` also takes `"on"`/`"off"`/`"heat"`/`"cool"` |
-| `<base>/valve/<n>/state` | out | `{name, zone, position, target, requested, effective, mode, fault, current_ma, controlled}` |
+| `<base>/valve/<n>/state` | out | `{name, zone, position, stroke, target, requested, effective, mode, fault, current_ma, controlled}` (positions in the flow range, `stroke` as the STM32 moves) |
 | `<base>/valve/<n>/set` | in | `{"position":40}` or a plain `40` (valves outside of a controlled zone), `{"calibrate":true}` |
 | `<base>/source/<sid>/state` | out | `{name, value, age, status}` |
 | `<base>/source/<sid>/set` | in | value of an MQTT source without its own topic (plain number) |
@@ -389,6 +466,31 @@ New sections in the existing style; the full redesign follows in phase 4:
 - flow guard,
 - network, MQTT, device, syslog,
 - configuration export/import.
+
+### 9.1 Updates on trial
+
+An ESP32 firmware uploaded through the web page runs on trial
+(`app/ota_guard`). It counts as working once a client got the full
+`/api/state`, or once the ESP32 reached its own web server over the
+loopback interface (`GET /api/health`, no login; answers 200 only if a
+16 KB block of heap is free). The self-test starts when the network is up
+and repeats every 20 s. If the new firmware does not get there within
+10 minutes after the start, or restarts more than three times without
+getting there, it selects the previous OTA slot again and restarts. The
+reason is shown in the log of the next v2 start. A firmware flashed over
+the serial port is never on trial.
+
+### 9.2 Debug interface
+
+`POST /api/debug/stm32` with `msg` (message id, decimal or `0x..`) and
+optionally `payload` (hex, at most 40 bytes) sends any request of the
+link protocol to the STM32 and returns the raw answer
+(`{"ok":true,"status":0,"status_name":"ok","response":"00..."}`;
+`response` is the whole payload: status, detail for range/channel
+errors, body). The answer is also processed like a normal one. The main
+loop waits up to 1.5 s for it. Requests that change something (targets,
+configuration, RESET) take effect; HELLO with the reset flag disturbs the
+sequence numbers and should not be sent.
 
 ## 10. Phasing
 

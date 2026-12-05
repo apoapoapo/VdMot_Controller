@@ -6,7 +6,10 @@
  * link model and MQTT values, calls tick() about once per second and sends
  * the effective valve targets to the STM32.
  *
- * Positions: percent for zone outputs, 0.1 % (permille) for valves.
+ * Positions: percent for zone outputs, 0.1 % (permille) for valves. Valve
+ * positions are in the valve's flow range (ValveConfig::stroke_lo_pct/
+ * stroke_hi_pct); only `stroke` and the valve test are in the stroke the
+ * STM32 moves in. Targets read back from the STM32 are converted.
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -60,8 +63,10 @@ struct ValveStatus {
     bool has_target = false;
     uint16_t requested = 0;  /* controller or external command, 0.1 % */
     uint16_t effective = 0;  /* after limits and flow guard, 0.1 % */
+    uint16_t stroke = 0;     /* effective spread over the flow range: sent to the STM32 */
     bool controlled = false; /* member of a zone in mode control */
     bool eligible = false;   /* counts for the flow guard */
+    bool test = false;       /* valve test: moved by hand, not by the zone */
 };
 
 struct FlowStatus {
@@ -160,6 +165,19 @@ class ControlEngine
     /* external valve position (web, MQTT, KNX), only outside of control */
     Result setManualTarget(uint8_t ch, uint16_t permille);
 
+    /* Valve test: one valve is moved by hand (web), outside of control,
+     * limits, the flow guard and the flow range (the test target is the
+     * stroke, to find the flow range). Without a test target the ESP32 sends
+     * nothing for it, so it stays where the STM32 stopped it. */
+    Result testStart(uint8_t ch);
+    void testEnd();
+    int testChannel() const
+    {
+        return test_ch_;
+    }
+    void setTestTarget(uint16_t permille);
+    void clearTestTarget();
+
     void tick(uint32_t now_ms);
 
     const SourceStatus &source(uint8_t i) const
@@ -239,6 +257,10 @@ class ControlEngine
     bool manual_set_[VDM_MAX_CHANNELS] = {};
     uint16_t manual_[VDM_MAX_CHANNELS] = {};
     bool was_controlled_[VDM_MAX_CHANNELS] = {};
+
+    int test_ch_ = -1;
+    bool test_has_target_ = false;
+    uint16_t test_target_ = 0;
 
     FlowStatus flow_;
 };

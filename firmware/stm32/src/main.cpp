@@ -62,6 +62,7 @@ board::System system_port;
 board::OneWireBus onewire_bus;
 vdm::MotorRun motor_run(motor);
 vdm::ValveManager valves(motor, motor_run);
+vdm::RunCapture run_capture;
 vdm::SensorManager sensors(onewire_bus);
 vdm::Storage storage(eeprom);
 vdm::BoardInfo info;
@@ -77,6 +78,7 @@ void setup()
     /* started by the bootloader's GO command: undo its memory remap */
     __HAL_RCC_SYSCFG_CLK_ENABLE();
     __HAL_SYSCFG_REMAPMEMORY_FLASH();
+    valves.setCaptureBuffer(&run_capture);
     uint8_t reset_cause = board::readResetCause();
 
     pinMode(pinNametoDigitalPin(board::kLed), OUTPUT);

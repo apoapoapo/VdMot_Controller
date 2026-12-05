@@ -35,6 +35,17 @@ class ByteSink
     virtual void write(const uint8_t *data, size_t len) = 0;
 };
 
+/* receives the data of a run capture while it is fetched */
+class CaptureSink
+{
+  public:
+    virtual ~CaptureSink() = default;
+    /* false: no room for the data, nothing is fetched */
+    virtual bool captureBegin(const vdm_capture_info_t &info) = 0;
+    virtual void captureChunk(const vdm_capture_chunk_t &c) = 0;
+    virtual void captureEnd(const vdm_capture_info_t &info) = 0;
+};
+
 class LinkClient
 {
   public:
@@ -57,6 +68,8 @@ class LinkClient
      * invalid) ------------------------------------------------------- */
     bool setTarget(uint8_t channel, uint16_t target);
     bool calibrate(uint16_t mask);
+    /* reference run to an endstop (vdm_ref_endstop_t); the drift is logged */
+    bool reference(uint16_t mask, uint8_t endstop);
     bool detect(uint16_t mask);
     bool stop(uint16_t mask);
     bool setChannels(uint16_t mask);
@@ -64,6 +77,18 @@ class LinkClient
     bool setSystemConfig(const vdm_system_config_t &c);
     bool setMotorParams(const vdm_motor_params_t &m);
     bool resetStm32();
+    /* debug: sends any request; the answer goes to model().raw with `id`
+     * (also processed like the normal answer) */
+    bool rawRequest(uint16_t id, uint8_t msg, const uint8_t *payload, size_t len);
+    /* records the next job of `channel` on the STM32, VDM_CAPTURE_OFF
+     * disarms; once it is done the data is fetched into the sink */
+    bool captureArm(uint8_t channel);
+    /* fetches a finished capture again (e.g. after an aborted fetch) */
+    bool captureFetch();
+    void setCaptureSink(CaptureSink *sink)
+    {
+        capture_sink_ = sink;
+    }
 
     /* The STM32 firmware is being updated: stop talking to it. */
     void suspend(uint32_t now_ms);
@@ -86,10 +111,15 @@ class LinkClient
     }
 
   private:
+  public:
+    static constexpr size_t kRequestMax = 40;
+
+  private:
     struct Request {
         uint8_t msg;
         uint8_t len;
-        uint8_t payload[40];
+        uint16_t raw_id; /* debug request, 0: normal */
+        uint8_t payload[kRequestMax];
     };
 
     bool enqueue(uint8_t msg, const uint8_t *payload, size_t len);
@@ -105,8 +135,15 @@ class LinkClient
     void setState(LinkState s, uint32_t now_ms);
     void storeSensors(const vdm_sensors_t &s);
     void storeValve(const vdm_valve_state_t &s, uint32_t now_ms);
+    void onCaptureInfo(const vdm_capture_info_t &info);
+    void onCaptureChunk(uint8_t status, const uint8_t *body, size_t len);
+    void captureStop();
+    void captureFail(const char *why);
+    void captureStart();
     /* sets lastError() and writes it to the log */
     void setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms);
+    void logReference(const vdm_evt_move_t &mv, uint32_t now_ms);
+    uint16_t ref_early_ = 0; /* channels whose last reference run ended too early */
 
     ByteSink &out_;
     vdm_rx_t rx_;
@@ -137,6 +174,9 @@ class LinkClient
     uint32_t next_detail_ms_ = 0;
     uint8_t detail_idx_ = 0;
     int16_t sensor_fetch_ = -1; /* next GET_SENSORS offset, -1: none */
+    /* channels whose detail is fetched before the round robin (bit mask),
+     * after a calibration or a run changed it */
+    uint16_t detail_fetch_ = 0;
     bool fetch_config_ = false;
     bool have_evt_seq_ = false;
     uint8_t last_evt_seq_ = 0;
@@ -146,6 +186,11 @@ class LinkClient
     uint16_t desired_dirty_ = 0;
     uint16_t seen_ready_ = 0; /* channels that were idle at least once since the start */
     uint16_t targets_in_flight_ = 0;
+
+    CaptureSink *capture_sink_ = nullptr;
+    uint8_t cap_part_ = 0; /* part being fetched, 0: none */
+    uint16_t cap_off_ = 0;
+    bool cap_query_ = false; /* CAPTURE(off) sent after the start to learn the state */
 
     char last_error_[64] = {};
 };
