@@ -296,6 +296,8 @@ class MotorRun
     uint8_t win_ins_ = 0;  /* pulses added */
     uint32_t win_rej_sum_ = 0;
     uint32_t win_long_sum_ = 0;
+    uint8_t win_short_ = 0; /* counted intervals below 0.6 times the typical one */
+    uint32_t win_short_sum_ = 0;
     /* revolution pattern */
     bool pat_lock_ = false;
     uint8_t pat_pos_ = 0;

@@ -387,6 +387,38 @@ static void test_steady_interval_after_a_long_run(void)
     TEST_ASSERT_UINT32_WITHIN(100, 4000, run->result().iv_steady_us);
 }
 
+static void test_hint_resyncs_a_typical_interval_far_too_long(void)
+{
+    /* valve 4 (DG, build 114): slow start, then one missing edge per
+     * revolution. The hint lets the short intervals through the holdoff,
+     * but the typical interval learned at the start has to follow, or the
+     * 7.8 ms of the missing edge is never added. */
+    static const uint32_t kRev[] = {4400, 3700, 4200, 3900, 7800};
+    RunParams p = params();
+    p.iv_hint_us = 3900;
+    TEST_ASSERT_TRUE(run->start(p));
+    uint32_t us = 0;
+    run->onPulse(us);
+    for (int k = 0; k < 10; k++) {
+        us += 8000;
+        run->onPulse(us);
+    }
+    for (int rev = 0; rev < 200; rev++) {
+        for (uint32_t iv : kRev) {
+            us += iv;
+            run->onPulse(us);
+        }
+    }
+    run->abort();
+    run->onSample(200);
+    finishCoast();
+    vdm::RunResult r = run->result();
+    /* 11 + 6 per revolution; without the re-sync about 5 per revolution */
+    TEST_ASSERT_UINT32_WITHIN(12, 1211, r.pulses);
+    TEST_ASSERT_TRUE(r.resync >= 1);
+    TEST_ASSERT_EQUAL_UINT16(0, r.rejected);
+}
+
 static void test_resync_after_slow_start(void)
 {
     /* the first intervals are twice as long (slow start): the typical
@@ -893,6 +925,7 @@ int main(void)
     RUN_TEST(test_split_and_missing_edge_in_every_revolution);
     RUN_TEST(test_hint_caps_the_holdoff_in_short_steps);
     RUN_TEST(test_steady_interval_after_a_long_run);
+    RUN_TEST(test_hint_resyncs_a_typical_interval_far_too_long);
     RUN_TEST(test_revolution_pattern);
     RUN_TEST(test_split_intervals_at_the_start);
     RUN_TEST(test_load_profile);

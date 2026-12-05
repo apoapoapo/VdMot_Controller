@@ -76,9 +76,11 @@ bool MotorRun::start(const RunParams &params)
     win_rej_ = 0;
     prev_rej_ = 0;
     win_long_ = 0;
+    win_short_ = 0;
     win_ins_ = 0;
     win_rej_sum_ = 0;
     win_long_sum_ = 0;
+    win_short_sum_ = 0;
     for (uint16_t &h : iv_hist_) {
         h = 0;
     }
@@ -270,6 +272,17 @@ void MotorRun::windowEdge()
                 resync_++;
             }
         }
+    } else if (win_short_ * 2u > kResyncWindow) {
+        /* typical interval far too long, but the short intervals were
+         * counted (the hint caps the holdoff): they do not enter the
+         * average, so it would stay too long, and a missing edge (about
+         * twice the real interval) would not be added. Measured: a closing
+         * run with one missing edge per revolution counted 17 % too few. */
+        uint32_t hint = params_.iv_hint_us;
+        iv_avg_x8_ = (hint != 0u ? hint : win_short_sum_ / win_short_) * 8u;
+        if (resync_ < 0xFFFFu) {
+            resync_++;
+        }
     } else if (win_long_ * 2u > kResyncWindow) {
         /* typical interval too short: the pulses added in the window were
          * not missed */
@@ -285,9 +298,11 @@ void MotorRun::windowEdge()
     prev_rej_ = win_rej_;
     win_rej_ = 0;
     win_long_ = 0;
+    win_short_ = 0;
     win_ins_ = 0;
     win_rej_sum_ = 0;
     win_long_sum_ = 0;
+    win_short_sum_ = 0;
 }
 
 void MotorRun::pulse(uint32_t now_us, bool timed)
@@ -393,6 +408,9 @@ void MotorRun::pulse(uint32_t now_us, bool timed)
             if (iv * 10u > avg * 14u) {
                 win_long_++;
                 win_long_sum_ += iv;
+            } else if (iv * 10u < avg * 6u) {
+                win_short_++;
+                win_short_sum_ += iv;
             }
         }
         bool merged = false;

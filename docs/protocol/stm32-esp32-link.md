@@ -693,6 +693,14 @@ commutations of every revolution were then ignored (measured on one
 valve: two of six edges per revolution, about 12 pulses per 1 % step
 while closing).
 
+If more than half of the counted intervals of a window of 16 edges are
+below 0.6 times the typical interval (they pass the holdoff because the
+hint caps it, but they do not enter the average), the typical interval is
+set to the hint (without a hint: to their mean). Otherwise the typical
+interval learned from a slow start stays about twice the real one, and a
+missing edge is never added (measured: a closing run with one missing
+edge per revolution counted 17 % too few pulses).
+
 Re-sync of the typical interval (firmware 2.1): the edges after the first
 8 intervals are checked in windows of 16. If at least half of them were
 ignored by the holdoff, the typical interval is about twice the real one
