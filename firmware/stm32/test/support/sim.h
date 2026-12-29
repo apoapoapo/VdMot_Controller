@@ -7,6 +7,10 @@
  * draws the endstop current and produces no pulses. After the driver is
  * switched off the motor coasts for a few more pulses.
  *
+ * Optionally the load profile of a real valve: above 1 - free_top the
+ * spindle runs free (free_ma10), below ramp_bottom the force on the valve
+ * rises linearly towards the closing endstop (up to ramp_end_ma10 at x = 0).
+ *
  * The simulator also checks the driver sequencing rules.
  */
 #pragma once
@@ -34,6 +38,14 @@ struct Valve {
     int16_t end_ma10 = 600;
     double pulses_per_ms = 0.5;
     uint32_t moves = 0;
+    double free_top = 0; /* 0: no free travel */
+    int16_t free_ma10 = 140;
+    double ramp_bottom = 0; /* 0: no force rise, a sharp endstop */
+    int16_t ramp_end_ma10 = 400;
+    /* measured: the first commutation from standstill comes after about
+     * 19 ms; closing, the switch-on step gives a false edge at 8 ms */
+    uint32_t spinup_ms = 18;
+    bool start_glitch = true;
 };
 
 class Board : public vdm::MotorPort
@@ -54,6 +66,9 @@ class Board : public vdm::MotorPort
     double acc = 0;
     uint32_t enabled_ms = 0;
     uint32_t violations = 0;
+    bool braking = false;
+    uint32_t brake_toggles = 0;
+    uint32_t braking_ms = 0;
 
     void power(bool on) override
     {
@@ -90,9 +105,19 @@ class Board : public vdm::MotorPort
     {
         if (enabled >= 0) {
             coast_ch = enabled;
-            coast_left = 2;
+            coast_left = braking ? 0 : 2; /* a braked motor stands still */
         }
         enabled = -1;
+        braking = false;
+    }
+    /* direction change under load: braking (the motor stops, no pulses) */
+    void setDirection(vdm::Dir d) override
+    {
+        if (enabled >= 0) {
+            braking = true;
+            brake_toggles++;
+        }
+        dir = d;
     }
 
     bool atEnd(const Valve &s) const
@@ -133,6 +158,10 @@ class Board : public vdm::MotorPort
             return 0;
         }
         Valve &s = v[enabled];
+        if (braking) {
+            braking_ms++;
+            return psu && s.connected ? s.end_ma10 : 0;
+        }
         if (!psu || !s.connected) {
             if (psu && s.noise_pulses && (now % 3) == 0) {
                 (*pulses)++;
@@ -143,7 +172,22 @@ class Board : public vdm::MotorPort
         if (atEnd(s)) {
             i = s.end_ma10;
         } else {
-            i = now - enabled_ms < 80 ? 900 : s.run_ma10; /* inrush */
+            i = s.run_ma10;
+            if (s.free_top > 0 && s.x > 1.0 - s.free_top) {
+                i = s.free_ma10;
+            } else if (s.ramp_bottom > 0 && s.x < s.ramp_bottom) {
+                i = static_cast<int16_t>(s.ramp_end_ma10 -
+                                         (s.ramp_end_ma10 - s.run_ma10) * s.x / s.ramp_bottom);
+            }
+            if (now - enabled_ms < 80) {
+                i = 900; /* inrush */
+            }
+            if (s.start_glitch && dir == vdm::Dir::Close && now - enabled_ms == 8) {
+                (*pulses)++; /* false edge of the pulse detector */
+            }
+            if (now - enabled_ms < s.spinup_ms) {
+                return dir == vdm::Dir::Open ? i : static_cast<int16_t>(-i);
+            }
             acc += s.pulses_per_ms;
             while (acc >= 1.0) {
                 acc -= 1.0;

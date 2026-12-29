@@ -14,8 +14,17 @@ namespace vdm
 namespace
 {
 
-constexpr uint8_t kChannelLen = 25;
+/* layout 2 (with the working range); a record of layout 1 (25 bytes, the
+ * counts as u32) does not load, the channel is calibrated again */
+constexpr uint8_t kChannelLen = 26;
+/* layout 3: operating hours and moves since calibration in 24 bits, the
+ * typical intervals added; layout 2 is still read (no intervals) */
+constexpr uint8_t kChannelLayout = 3;
+constexpr uint8_t kChannelLayoutV2 = 2;
+constexpr uint16_t kHintStepUs = 50;
 constexpr uint8_t kSystemLen = VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN + 2;
+/* system record of firmware 2.0 (motor parameters without the brake) */
+constexpr uint8_t kSystemLenV1 = VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN_V1 + 2;
 constexpr uint8_t kCountersLen = 8;
 constexpr uint8_t kTargetsLen = 2 * VDM_MAX_CHANNELS;
 
@@ -43,6 +52,19 @@ uint16_t get16(const uint8_t *p)
 uint32_t get32(const uint8_t *p)
 {
     return get16(p) | (static_cast<uint32_t>(get16(p + 2)) << 16);
+}
+
+/* 24 bits, saturated */
+void put24(uint8_t *p, uint32_t v)
+{
+    v = v > 0xFFFFFFu ? 0xFFFFFFu : v;
+    put16(p, static_cast<uint16_t>(v));
+    p[2] = static_cast<uint8_t>(v >> 16);
+}
+
+uint32_t get24(const uint8_t *p)
+{
+    return get16(p) | (static_cast<uint32_t>(p[2]) << 16);
 }
 
 bool newer(uint8_t a, uint8_t b)
@@ -87,11 +109,12 @@ bool Storage::load(uint8_t rec, uint8_t *payload)
             continue;
         }
         const uint8_t *b = buf[i];
-        if (b[0] != kMagic || b[1] != s.type || b[3] != s.len) {
+        bool len_ok = b[3] == s.len || (rec == kRecSystem && b[3] == kSystemLenV1);
+        if (b[0] != kMagic || b[1] != s.type || !len_ok) {
             continue;
         }
-        uint16_t crc = vdm_crc16(b, kHeaderLen + s.len);
-        valid[i] = crc == get16(&b[kHeaderLen + s.len]);
+        uint16_t crc = vdm_crc16(b, kHeaderLen + b[3]);
+        valid[i] = crc == get16(&b[kHeaderLen + b[3]]);
     }
 
     int pick = -1;
@@ -106,6 +129,7 @@ bool Storage::load(uint8_t rec, uint8_t *payload)
         return false;
     }
     seq_[rec] = buf[pick][2];
+    loaded_len_ = buf[pick][3];
     newest_is_b_[rec] = pick == 1;
     memcpy(data_[rec], &buf[pick][kHeaderLen], s.len);
     memcpy(payload, &buf[pick][kHeaderLen], s.len);
@@ -119,13 +143,13 @@ bool Storage::loadSystem(SystemData &out)
         return false;
     }
     SystemData d{};
+    size_t mlen = loaded_len_ == kSystemLenV1 ? VDM_MOTOR_PARAMS_LEN_V1 : VDM_MOTOR_PARAMS_LEN;
     if (vdm_dec_system_config(p, VDM_SYSTEM_CONFIG_LEN, &d.sys, nullptr) != VDM_OK ||
-        vdm_dec_motor_params(&p[VDM_SYSTEM_CONFIG_LEN], VDM_MOTOR_PARAMS_LEN, &d.motor, nullptr) !=
-            VDM_OK) {
+        vdm_dec_motor_params(&p[VDM_SYSTEM_CONFIG_LEN], mlen, &d.motor, nullptr) != VDM_OK) {
         return false;
     }
-    d.enabled_mask = get16(&p[VDM_SYSTEM_CONFIG_LEN + VDM_MOTOR_PARAMS_LEN]) &
-                     static_cast<uint16_t>(VDM_CHANNEL_MASK_ALL);
+    d.enabled_mask =
+        get16(&p[VDM_SYSTEM_CONFIG_LEN + mlen]) & static_cast<uint16_t>(VDM_CHANNEL_MASK_ALL);
     out = d;
     return true;
 }
@@ -160,15 +184,27 @@ bool Storage::loadChannel(uint8_t ch, ChannelPersist &out)
     if (ch >= kChannels || !load(static_cast<uint8_t>(kRecChannel0 + ch), p)) {
         return false;
     }
+    if (p[25] != kChannelLayout && p[25] != kChannelLayoutV2) {
+        return false;
+    }
     ChannelPersist c;
-    c.open_counts = get32(&p[0]);
-    c.close_counts = get32(&p[4]);
-    c.mean_open_ma10 = get16(&p[8]);
-    c.mean_close_ma10 = get16(&p[10]);
-    c.calib_op_hours = get32(&p[12]);
-    c.moves_since_calib = get32(&p[16]);
-    c.moves_total = get32(&p[20]);
-    c.calibrated = p[24] ? 1 : 0;
+    c.open_counts = get16(&p[0]);
+    c.close_counts = get16(&p[2]);
+    c.mean_open_ma10 = get16(&p[4]);
+    c.mean_close_ma10 = get16(&p[6]);
+    if (p[25] == kChannelLayoutV2) {
+        c.calib_op_hours = get32(&p[8]);
+        c.moves_since_calib = get32(&p[12]);
+    } else {
+        c.calib_op_hours = get24(&p[8]);
+        c.moves_since_calib = get24(&p[11]);
+        c.iv_hint_us[0] = static_cast<uint16_t>(p[14] * kHintStepUs);
+        c.iv_hint_us[1] = static_cast<uint16_t>(p[15] * kHintStepUs);
+    }
+    c.moves_total = get32(&p[16]);
+    c.calibrated = p[20] ? 1 : 0;
+    c.top_counts = get16(&p[21]);
+    c.bottom_counts = get16(&p[23]);
     if (c.calibrated && (c.open_counts == 0 || c.close_counts == 0)) {
         c.calibrated = 0;
     }
@@ -221,14 +257,21 @@ void Storage::saveChannel(uint8_t ch, const ChannelPersist &c)
         return;
     }
     uint8_t p[kMaxPayload] = {};
-    put32(&p[0], c.open_counts);
-    put32(&p[4], c.close_counts);
-    put16(&p[8], c.mean_open_ma10);
-    put16(&p[10], c.mean_close_ma10);
-    put32(&p[12], c.calib_op_hours);
-    put32(&p[16], c.moves_since_calib);
-    put32(&p[20], c.moves_total);
-    p[24] = c.calibrated;
+    put16(&p[0], c.open_counts > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(c.open_counts));
+    put16(&p[2], c.close_counts > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(c.close_counts));
+    put16(&p[4], c.mean_open_ma10);
+    put16(&p[6], c.mean_close_ma10);
+    put24(&p[8], c.calib_op_hours);
+    put24(&p[11], c.moves_since_calib);
+    for (int d = 0; d < 2; d++) {
+        uint32_t h = (c.iv_hint_us[d] + kHintStepUs / 2u) / kHintStepUs;
+        p[14 + d] = static_cast<uint8_t>(h > 0xFFu ? 0u : h); /* too slow: not kept */
+    }
+    put32(&p[16], c.moves_total);
+    p[20] = c.calibrated;
+    put16(&p[21], c.top_counts);
+    put16(&p[23], c.bottom_counts);
+    p[25] = kChannelLayout;
     queue(static_cast<uint8_t>(kRecChannel0 + ch), p);
 }
 

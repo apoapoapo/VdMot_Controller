@@ -24,13 +24,20 @@ extern "C" {
 #define VDM_HELLO_LEN 34u
 #define VDM_RESET_LEN 4u
 #define VDM_SYSTEM_CONFIG_LEN 11u
-#define VDM_MOTOR_PARAMS_LEN 15u
+#define VDM_MOTOR_PARAMS_LEN 17u
+#define VDM_MOTOR_PARAMS_LEN_V1 15u /* without brake_mode / brake_ms */
 #define VDM_VALVE_STATE_LEN 10u
-#define VDM_VALVE_DETAIL_LEN 51u
+#define VDM_VALVE_DETAIL_LEN 59u
+#define VDM_VALVE_DETAIL_LEN_V1 55u /* without the typical intervals */
 #define VDM_SENSOR_VALUE_LEN 16u
 #define VDM_DIAG_LEN 36u
-#define VDM_EVT_CALIBRATION_LEN 11u
+#define VDM_EVT_CALIBRATION_LEN 15u
 #define VDM_EVT_SCAN_DONE_LEN 4u
+#define VDM_EVT_MOVE_LEN (52u + 2u * VDM_MOVE_HIST_BINS)
+#define VDM_CAPTURE_RUN_LEN 11u
+#define VDM_CAPTURE_INFO_LEN (10u + VDM_CAPTURE_RUN_LEN * VDM_CAPTURE_RUNS)
+#define VDM_GET_CAPTURE_LEN 3u
+#define VDM_CAPTURE_CHUNK_HDR_LEN 6u
 
 /* ---------------------------------------------------------------------- */
 /* Responses: [status] [detail]? [body]?                                   */
@@ -54,6 +61,11 @@ vdm_status_t vdm_dec_response(const uint8_t *p, size_t len, uint8_t *status, uin
 /* u16 channel mask: CALIBRATE, STOP, SET_CHANNELS, DETECT */
 bool vdm_enc_mask(uint16_t mask, uint8_t *out, size_t cap, size_t *out_len);
 vdm_status_t vdm_dec_mask(const uint8_t *p, size_t len, uint16_t *mask);
+
+/* REFERENCE: u16 channel mask, u8 endstop (VDM_REF_CLOSE / VDM_REF_OPEN);
+ * the decoder returns VDM_ERR_RANGE for another endstop value */
+bool vdm_enc_reference(uint16_t mask, uint8_t endstop, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_reference(const uint8_t *p, size_t len, uint16_t *mask, uint8_t *endstop);
 
 /* u8 channel: GET_VALVE_DETAIL request */
 bool vdm_enc_channel(uint8_t channel, uint8_t *out, size_t cap, size_t *out_len);
@@ -126,6 +138,26 @@ bool vdm_enc_evt_scan_done(const vdm_evt_scan_done_t *in, uint8_t *out, size_t c
 vdm_status_t vdm_dec_evt_scan_done(const uint8_t *p, size_t len, vdm_evt_scan_done_t *out);
 
 /* EVT_LOG: `text` need not be null-terminated, `text_len` <= VDM_LOG_TEXT_MAX */
+bool vdm_enc_evt_move(const vdm_evt_move_t *in, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_evt_move(const uint8_t *p, size_t len, vdm_evt_move_t *out);
+
+/* CAPTURE request: channel or VDM_CAPTURE_OFF */
+bool vdm_enc_capture_arm(uint8_t channel, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_capture_arm(const uint8_t *p, size_t len, uint8_t *channel);
+
+/* CAPTURE and GET_CAPTURE(info) response body, EVT_CAPTURE payload */
+bool vdm_enc_capture_info(const vdm_capture_info_t *in, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_capture_info(const uint8_t *p, size_t len, vdm_capture_info_t *out);
+
+bool vdm_enc_get_capture(const vdm_get_capture_t *in, uint8_t *out, size_t cap, size_t *out_len);
+vdm_status_t vdm_dec_get_capture(const uint8_t *p, size_t len, vdm_get_capture_t *out);
+
+/* GET_CAPTURE response body: header, then `count` edges (u16 interval,
+ * u8 class) or samples (i16) */
+bool vdm_enc_capture_chunk(const vdm_capture_chunk_t *in, uint8_t *out, size_t cap,
+                           size_t *out_len);
+vdm_status_t vdm_dec_capture_chunk(const uint8_t *p, size_t len, vdm_capture_chunk_t *out);
+
 bool vdm_enc_evt_log(uint8_t level, const char *text, size_t text_len, uint8_t *out, size_t cap,
                      size_t *out_len);
 vdm_status_t vdm_dec_evt_log(const uint8_t *p, size_t len, vdm_evt_log_t *out);

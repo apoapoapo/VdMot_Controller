@@ -27,11 +27,21 @@ bool LinkClient::enqueue(uint8_t msg, const uint8_t *payload, size_t len)
     }
     Request &r = queue_[(q_head_ + q_count_) % kQueueSize];
     r.msg = msg;
+    r.raw_id = 0;
     r.len = static_cast<uint8_t>(len);
     if (len > 0) {
         memcpy(r.payload, payload, len);
     }
     q_count_++;
+    return true;
+}
+
+bool LinkClient::rawRequest(uint16_t id, uint8_t msg, const uint8_t *payload, size_t len)
+{
+    if (id == 0 || msg >= VDM_EVT_BOOT || !enqueue(msg, payload, len)) {
+        return false;
+    }
+    queue_[(q_head_ + q_count_ - 1u) % kQueueSize].raw_id = id;
     return true;
 }
 
@@ -59,6 +69,13 @@ bool LinkClient::calibrate(uint16_t mask)
     return enqueueMask(VDM_MSG_CALIBRATE, mask);
 }
 
+bool LinkClient::reference(uint16_t mask, uint8_t endstop)
+{
+    uint8_t b[3];
+    size_t n = 0;
+    return vdm_enc_reference(mask, endstop, b, sizeof(b), &n) && enqueue(VDM_MSG_REFERENCE, b, n);
+}
+
 bool LinkClient::detect(uint16_t mask)
 {
     return enqueueMask(VDM_MSG_DETECT, mask);
@@ -75,6 +92,120 @@ bool LinkClient::stop(uint16_t mask)
 bool LinkClient::setChannels(uint16_t mask)
 {
     return enqueueMask(VDM_MSG_SET_CHANNELS, mask);
+}
+
+bool LinkClient::captureArm(uint8_t channel)
+{
+    uint8_t b[1];
+    size_t n = 0;
+    if (!vdm_enc_capture_arm(channel, b, sizeof(b), &n)) {
+        return false;
+    }
+    return enqueue(VDM_MSG_CAPTURE, b, n);
+}
+
+void LinkClient::captureStop()
+{
+    cap_part_ = 0;
+    model_.capture_fetching = false;
+}
+
+void LinkClient::captureFail(const char *why)
+{
+    captureStop();
+    snprintf(model_.capture_error, sizeof(model_.capture_error), "%s", why);
+    char msg[80];
+    int n = snprintf(msg, sizeof(msg), "capture: %s", why);
+    model_.addLog(last_contact_ms_, VDM_LOG_WARN, msg, static_cast<size_t>(n));
+}
+
+void LinkClient::captureStart()
+{
+    const vdm_capture_info_t &info = model_.capture;
+    model_.capture_complete = false;
+    model_.capture_error[0] = '\0';
+    model_.capture_edges_got = 0;
+    model_.capture_samples_got = 0;
+    if (!capture_sink_->captureBegin(info)) {
+        captureFail("no memory on the ESP32 for the data");
+        return;
+    }
+    model_.capture_fetching = true;
+    cap_part_ = info.edges > 0 ? VDM_CAPTURE_PART_EDGES : VDM_CAPTURE_PART_SAMPLES;
+    cap_off_ = 0;
+    if (cap_part_ == VDM_CAPTURE_PART_SAMPLES && info.samples == 0) {
+        captureStop();
+        model_.capture_complete = true;
+        capture_sink_->captureEnd(info);
+    }
+}
+
+bool LinkClient::captureFetch()
+{
+    if (capture_sink_ == nullptr || !model_.capture_valid ||
+        model_.capture.state != VDM_CAPTURE_DONE || cap_part_ != 0) {
+        return false;
+    }
+    captureStart();
+    return true;
+}
+
+void LinkClient::onCaptureInfo(const vdm_capture_info_t &info)
+{
+    bool same = model_.capture_valid && model_.capture.seq == info.seq;
+    model_.capture = info;
+    model_.capture_valid = true;
+    if (info.state != VDM_CAPTURE_DONE) {
+        if (!same) {
+            model_.capture_complete = false;
+        }
+        captureStop();
+        return;
+    }
+    if (capture_sink_ == nullptr || (same && (model_.capture_complete || cap_part_ != 0))) {
+        return;
+    }
+    captureStart();
+}
+
+void LinkClient::onCaptureChunk(uint8_t status, const uint8_t *body, size_t len)
+{
+    if (cap_part_ == 0 || capture_sink_ == nullptr) {
+        return;
+    }
+    static vdm_capture_chunk_t c;
+    const vdm_capture_info_t &info = model_.capture;
+    if (status != VDM_OK) {
+        char why[40];
+        snprintf(why, sizeof(why), "fetch aborted, STM32 status %u", status);
+        captureFail(why);
+        return;
+    }
+    if (vdm_dec_capture_chunk(body, len, &c) != VDM_OK || c.seq != info.seq ||
+        c.part != cap_part_ || c.offset != cap_off_ || c.count == 0) {
+        captureFail("fetch aborted, unexpected data");
+        return;
+    }
+    capture_sink_->captureChunk(c);
+    cap_off_ = static_cast<uint16_t>(cap_off_ + c.count);
+    if (cap_part_ == VDM_CAPTURE_PART_EDGES) {
+        model_.capture_edges_got = cap_off_;
+        if (cap_off_ >= info.edges) {
+            cap_part_ = VDM_CAPTURE_PART_SAMPLES;
+            cap_off_ = 0;
+        }
+    } else {
+        model_.capture_samples_got = cap_off_;
+    }
+    if (cap_part_ == VDM_CAPTURE_PART_SAMPLES && cap_off_ >= info.samples) {
+        captureStop();
+        model_.capture_complete = true;
+        capture_sink_->captureEnd(info);
+        char msg[80];
+        int n = snprintf(msg, sizeof(msg), "capture: valve %u fetched (%u edges, %u samples)",
+                         info.channel + 1u, info.edges, info.samples);
+        model_.addLog(last_contact_ms_, VDM_LOG_INFO, msg, static_cast<size_t>(n));
+    }
 }
 
 bool LinkClient::sensorScan()
@@ -174,11 +305,32 @@ bool LinkClient::pollDue(uint32_t now_ms, Request &r)
         r.msg = VDM_MSG_GET_VALVE_STATES;
         return true;
     }
+    if (cap_part_ != 0) {
+        vdm_get_capture_t g = {cap_part_, cap_off_};
+        size_t n = 0;
+        if (vdm_enc_get_capture(&g, r.payload, sizeof(r.payload), &n)) {
+            r.msg = VDM_MSG_GET_CAPTURE;
+            r.len = static_cast<uint8_t>(n);
+            return true;
+        }
+        captureStop();
+    }
     if (sensor_fetch_ >= 0) {
         r.msg = VDM_MSG_GET_SENSORS;
         r.payload[0] = static_cast<uint8_t>(sensor_fetch_);
         r.len = 1;
         sensor_fetch_ = -1;
+        return true;
+    }
+    if (detail_fetch_ != 0u) {
+        uint8_t ch = 0;
+        while ((detail_fetch_ & (1u << ch)) == 0u) {
+            ch++;
+        }
+        detail_fetch_ = static_cast<uint16_t>(detail_fetch_ & ~(1u << ch));
+        r.msg = VDM_MSG_GET_VALVE_DETAIL;
+        r.payload[0] = ch;
+        r.len = 1;
         return true;
     }
     if (static_cast<int32_t>(now_ms - next_diag_ms_) >= 0) {
@@ -272,6 +424,11 @@ void LinkClient::tick(uint32_t now_ms)
         } else {
             pending_ = false;
             model_.stats.timeouts++;
+            if (cur_.raw_id != 0) {
+                model_.raw.id = cur_.raw_id;
+                model_.raw.answered = false;
+                model_.raw.len = 0;
+            }
             if (cur_.msg == VDM_MSG_SET_TARGETS) {
                 desired_dirty_ |= targets_in_flight_;
             }
@@ -313,6 +470,12 @@ void LinkClient::onFrame(const vdm_frame_t &f, uint32_t now_ms)
     if (f.kind == VDM_KIND_RESPONSE) {
         if (pending_ && f.seq == cur_seq_ && f.msg == cur_.msg) {
             pending_ = false;
+            if (cur_.raw_id != 0) {
+                model_.raw.id = cur_.raw_id;
+                model_.raw.answered = true;
+                model_.raw.len = static_cast<uint8_t>(f.len);
+                memcpy(model_.raw.payload, f.payload, f.len);
+            }
             onResponse(f, now_ms);
         }
     } else if (f.kind == VDM_KIND_EVENT) {
@@ -353,6 +516,61 @@ void LinkClient::onConnected(uint32_t now_ms)
     next_detail_ms_ = now_ms;
     sensor_fetch_ = 0;
     desired_dirty_ |= desired_valid_; /* resend what the user asked for */
+    /* after the ESP32 start: ask for a finished capture (disarming keeps
+     * it; the response carries the state) */
+    if (capture_sink_ != nullptr && !model_.capture_valid && !cap_query_) {
+        cap_query_ = captureArm(VDM_CAPTURE_OFF);
+    }
+    /* an interrupted fetch starts again; if the STM32 restarted, it
+     * answers ERR_STATE */
+    if (cap_part_ != 0) {
+        captureStop();
+        captureStart();
+    }
+}
+
+void LinkClient::logReference(const vdm_evt_move_t &mv, uint32_t now_ms)
+{
+    char t[VDM_LOG_TEXT_MAX + 1];
+    const char *es = mv.open ? "open" : "closing";
+    int n;
+    if (mv.end == VDM_RUN_TARGET) {
+        return; /* opening run before a reference run from near 0 % */
+    }
+    uint16_t bit = static_cast<uint16_t>(1u << mv.channel);
+    if (mv.end == VDM_RUN_EARLY_ENDSTOP) {
+        ref_early_ |= bit;
+        long drift = static_cast<long>(mv.pulses) - static_cast<long>(mv.target_pulses);
+        n = snprintf(t, sizeof(t),
+                     "valve %u at the %s endstop after %lu pulses, expected %lu, drift %+ld: "
+                     "far too early, checking again",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses),
+                     static_cast<unsigned long>(mv.target_pulses), drift);
+    } else if ((ref_early_ & bit) && mv.end == VDM_RUN_ENDSTOP) {
+        ref_early_ &= static_cast<uint16_t>(~bit);
+        n = snprintf(t, sizeof(t),
+                     "valve %u: %s endstop confirmed after %lu pulses (the drift of the run before "
+                     "applies)",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses));
+    } else if (mv.end != VDM_RUN_ENDSTOP) {
+        ref_early_ &= static_cast<uint16_t>(~bit);
+        n = snprintf(t, sizeof(t), "valve %u reference run to the %s endstop did not end there",
+                     mv.channel + 1u, es);
+    } else if (mv.target_pulses == 0) {
+        n = snprintf(t, sizeof(t),
+                     "valve %u at the %s endstop after %lu pulses (position was unknown)",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses));
+    } else {
+        long drift = static_cast<long>(mv.pulses) - static_cast<long>(mv.target_pulses);
+        n = snprintf(t, sizeof(t),
+                     "valve %u at the %s endstop: %lu pulses, expected %lu, drift %+ld",
+                     mv.channel + 1u, es, static_cast<unsigned long>(mv.pulses),
+                     static_cast<unsigned long>(mv.target_pulses), drift);
+    }
+    if (n > 0) {
+        size_t len = static_cast<size_t>(n) < sizeof(t) ? static_cast<size_t>(n) : sizeof(t) - 1;
+        model_.addLog(now_ms, mv.end == VDM_RUN_ENDSTOP ? VDM_LOG_INFO : VDM_LOG_WARN, t, len);
+    }
 }
 
 void LinkClient::setError(const char *what, uint8_t status, uint8_t detail, uint32_t now_ms)
@@ -489,6 +707,20 @@ void LinkClient::onResponse(const vdm_frame_t &f, uint32_t now_ms)
         }
         return;
     }
+    case VDM_MSG_CAPTURE: {
+        bool query = cap_query_;
+        cap_query_ = false;
+        vdm_capture_info_t ci;
+        if (status == VDM_OK && vdm_dec_capture_info(body, body_len, &ci) == VDM_OK) {
+            onCaptureInfo(ci);
+        } else if (status != VDM_OK && !query) {
+            setError("capture", status, detail, now_ms);
+        }
+        return;
+    }
+    case VDM_MSG_GET_CAPTURE:
+        onCaptureChunk(status, body, body_len);
+        return;
     case VDM_MSG_GET_SYSTEM_CONFIG:
         if (status == VDM_OK &&
             vdm_dec_system_config(body, body_len, &model_.sys, nullptr) == VDM_OK) {
@@ -539,12 +771,14 @@ void LinkClient::onResponse(const vdm_frame_t &f, uint32_t now_ms)
         return;
     case VDM_MSG_SET_CHANNELS:
     case VDM_MSG_CALIBRATE:
+    case VDM_MSG_REFERENCE:
     case VDM_MSG_DETECT:
     case VDM_MSG_STOP:
     case VDM_MSG_SENSOR_SCAN:
     case VDM_MSG_RESET:
         if (status != VDM_OK) {
             const char *what = f.msg == VDM_MSG_CALIBRATE      ? "calibrate"
+                               : f.msg == VDM_MSG_REFERENCE    ? "reference"
                                : f.msg == VDM_MSG_DETECT       ? "detect"
                                : f.msg == VDM_MSG_STOP         ? "stop"
                                : f.msg == VDM_MSG_SET_CHANNELS ? "channels"
@@ -625,12 +859,16 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         if (vdm_dec_evt_calibration(f.payload, f.len, &c, nullptr) == VDM_OK) {
             model_.calibration[c.channel] = c;
             model_.calibration_valid[c.channel] = true;
+            detail_fetch_ = static_cast<uint16_t>(detail_fetch_ | (1u << c.channel));
             char text[96];
             int n;
             if (c.result == VDM_FAULT_NONE) {
-                n = snprintf(text, sizeof(text), "valve %u calibrated: open %lu / close %lu pulses",
+                n = snprintf(text, sizeof(text),
+                             "valve %u calibrated: open %lu / close %lu pulses, 0 %% at +%u, "
+                             "100 %% at -%u",
                              c.channel + 1u, static_cast<unsigned long>(c.open_counts),
-                             static_cast<unsigned long>(c.close_counts));
+                             static_cast<unsigned long>(c.close_counts), c.bottom_counts,
+                             c.top_counts);
             } else {
                 n = snprintf(text, sizeof(text), "valve %u calibration failed: %s", c.channel + 1u,
                              faultName(c.result));
@@ -659,6 +897,24 @@ void LinkClient::onEvent(const vdm_frame_t &f, uint32_t now_ms)
         model_.addLog(now_ms, VDM_LOG_WARN, kMsg, sizeof(kMsg) - 1);
         /* the STM32 kept the failsafe targets: send ours again */
         desired_dirty_ |= desired_valid_;
+        return;
+    }
+    case VDM_EVT_CAPTURE: {
+        vdm_capture_info_t ci;
+        if (vdm_dec_capture_info(f.payload, f.len, &ci) == VDM_OK) {
+            onCaptureInfo(ci);
+        }
+        return;
+    }
+    case VDM_EVT_MOVE: {
+        vdm_evt_move_t mv;
+        if (vdm_dec_evt_move(f.payload, f.len, &mv) == VDM_OK) {
+            model_.addMove(now_ms, mv);
+            if (mv.job == VDM_JOB_REFERENCE) {
+                logReference(mv, now_ms);
+            }
+            detail_fetch_ = static_cast<uint16_t>(detail_fetch_ | (1u << mv.channel));
+        }
         return;
     }
     case VDM_EVT_LOG: {

@@ -79,7 +79,15 @@ every 5 minutes (it assumes a hang), which does no harm.
 - **Target**: on the very first start there is no stored target, so the
   valves go to the failsafe position **100 % (open)**.
 - After the first calibration a **power cycle must not trigger a new
-  calibration** – only a reference run (close to the endstop) per valve.
+  calibration** – only a reference run per valve (up to the open endstop,
+  then back to the target).
+- **Working range**: on its closing run the calibration measures where the
+  spindle meets the valve pin and where the force on the valve starts to
+  rise before the closing endstop. 0 % is that rise, 100 % the pin
+  contact; the valves are not pressed into the closing endstop in normal
+  operation. The *Strokes open/close* column adds the pulses of the range, its tooltip
+  both points (hover). Updating from a firmware without this calibrates every
+  valve once more.
 - **Failsafe**: if the STM32 hears nothing from the ESP32 for 5 minutes
   (e.g. the ESP32 is being updated or is back on the legacy firmware), it
   opens all valves. To test it without unplugging anything: set a short
@@ -96,7 +104,19 @@ every 5 minutes (it assumes a hang), which does no harm.
   the same type, no *fault*.
 - Moves: set a few targets (e.g. 20 %, 70 %, 45 %, 0 %, 100 %). Does the
   valve move, and does the reported position match? Moves to 0 % and 100 %
-  run into the endstop.
+  stop at the ends of the working range (no endstop).
+- Valve test (Overview → *Valve test*): hold *Open* / *Close* to move one
+  valve by hand, or use the step buttons; with a flow meter on the
+  manifold this shows where the flow starts and where it stops changing.
+  Enter these two strokes as *Flow from* / *Flow to* in Settings →
+  Valves; positions of the valve then cover only this part of the stroke
+  (0 % stays fully closed).
+  Approach the same position from above and from below to see the
+  play of the valve. *Runs of this valve* shows each run with the counted
+  pulses and the pulse intervals (needs the ESP32 and the STM32 firmware
+  of the same version). *Record next job* records every pulse edge and the
+  current of the next job of the selected valve (e.g. a calibration);
+  *Download CSV* saves it for analysis.
 - Currents (mA column) while moving and the endstop detection: does it stop
   at the endstop promptly? Faults like *timeout* or *no pulses* point to
   wrong thresholds – the motor parameters can be changed on the page.
@@ -127,6 +147,15 @@ nothing changes until zones are set up.
    check that the flow guard opens the priority valves first when all zones
    are satisfied (heating off on all zones is the quickest test).
 
+Optional, before setting up the zones: calibrate the 1-Wire sensors
+(System → 1-Wire bus → *Calibrate the temperature sensors*). Put all
+sensors into one glass of water, wait a few minutes, start a run of about
+10 minutes (the 1-Wire interval is 5 s meanwhile and set back
+afterwards), check the proposed offsets and apply them; uncheck sensors
+that should keep their offset. Without a reference the sensors are matched
+to each other; for absolute values enter a reference temperature (e.g.
+ice water, 0 °C).
+
 What to check and report:
 - Mode *manual*: the valve target inputs become editable, the setpoint is
   locked; back to *control* the output continues without a jump.
@@ -153,6 +182,10 @@ What to check and report:
    sources" match the web page.
 
 ## 8. Going back to the legacy firmware
+
+A v2 ESP32 update that does not work (no network, web server not
+reachable, restart loop) goes back to the previous firmware on its own
+after at most 10 minutes; the log then says why.
 
 1. v2 page → **Start previous ESP32 firmware**: the ESP32 restarts with
    the firmware still stored in its other OTA slot (the legacy 1.4.x).

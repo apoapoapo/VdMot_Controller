@@ -110,16 +110,10 @@ bool ConfigStore::save(const Config &c)
     if (!toText(c, true, false, text)) {
         return false;
     }
-    {
-        /* the document must read back to the same configuration */
-        std::unique_ptr<Config> check(new Config());
-        char e[80];
-        std::string again;
-        if (!fromText(text, *check, e, sizeof(e)) || !toText(*check, true, false, again) ||
-            again != text) {
-            return false;
-        }
-    }
+    /* No parse-back check here: it needed a second Config (12 KB) and a
+     * parse document (24 KB) at once, often more than the heap had in one
+     * piece. The round trip is covered by the host tests; the file is
+     * still read back and compared below. */
     if (!fs_.write(tmp_.c_str(), text)) {
         return false;
     }

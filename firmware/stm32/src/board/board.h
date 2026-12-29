@@ -23,6 +23,7 @@ class Motor : public vdm::MotorPort
     void select(uint8_t channel, vdm::Dir dir) override;
     void enable(uint8_t channel) override;
     void disableAll() override;
+    void setDirection(vdm::Dir dir) override;
 };
 
 class Eeprom : public vdm::EepromPort

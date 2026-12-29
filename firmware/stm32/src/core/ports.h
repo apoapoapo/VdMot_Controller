@@ -31,6 +31,9 @@ class MotorPort
     virtual void enable(uint8_t channel) = 0;
     /* Disables all drivers. Must be safe to call from interrupt context. */
     virtual void disableAll() = 0;
+    /* Changes the direction while the driver stays enabled (braking at the
+     * target). Must be safe to call from interrupt context. */
+    virtual void setDirection(Dir dir) = 0;
 };
 
 /* Small I2C EEPROM (24LC64: 8 KiB, 32-byte pages). */

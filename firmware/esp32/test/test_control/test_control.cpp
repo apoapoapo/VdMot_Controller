@@ -48,7 +48,7 @@ void follow()
 {
     for (uint8_t ch = 0; ch < VDM_MAX_CHANNELS; ch++) {
         if (eng->valve(ch).has_target) {
-            model.valves[ch].target = eng->valve(ch).effective;
+            model.valves[ch].target = eng->valve(ch).stroke; /* what is sent */
         }
     }
 }
@@ -401,6 +401,51 @@ void test_factor_and_limits()
     TEST_ASSERT_TRUE(eng->valve(2).requested > 300);
 }
 
+void test_valve_test_bypasses_control_limits_and_flow_guard()
+{
+    start(R"({
+      "flow": {"min_total_pct": 100},
+      "sources": [{"id": "s1", "name": "Room", "type": "mqtt", "topic": "room/t"}],
+      "zones": [{"id": "z1", "name": "Bath", "setpoint": 21, "control_sources": ["s1"]}],
+      "valves": [{"zone": "z1", "max_pct": 30}, {"zone": "z1", "max_pct": 30}],
+      "next_source_id": 2, "next_zone_id": 2})");
+    stmReady(300);
+    for (uint8_t ch = 2; ch < VDM_MAX_CHANNELS; ch++) {
+        model.valves[ch].mode = VDM_MODE_DISABLED;
+    }
+    mqttTemp(21.0f);
+    run(1000);
+    TEST_ASSERT_TRUE(eng->valve(0).has_target);
+
+    /* without a test target nothing is sent for the valve */
+    TEST_ASSERT_EQUAL(vdm::ControlEngine::Result::Ok, eng->testStart(0));
+    run(1000);
+    TEST_ASSERT_TRUE(eng->valve(0).test);
+    TEST_ASSERT_FALSE(eng->valve(0).has_target);
+    TEST_ASSERT_FALSE(eng->valve(0).eligible);
+
+    /* by hand: above max_pct, not raised by the flow guard */
+    eng->setTestTarget(905);
+    run(1000);
+    TEST_ASSERT_TRUE(eng->valve(0).has_target);
+    TEST_ASSERT_EQUAL(905, eng->valve(0).effective);
+    eng->setTestTarget(0);
+    run(1000);
+    TEST_ASSERT_EQUAL(0, eng->valve(0).effective);
+    TEST_ASSERT_TRUE(eng->flow().insufficient); /* valve 2 alone: max 30 % */
+    eng->clearTestTarget();
+    run(1000);
+    TEST_ASSERT_FALSE(eng->valve(0).has_target);
+
+    /* back to control */
+    eng->testEnd();
+    run(1000);
+    TEST_ASSERT_FALSE(eng->valve(0).test);
+    TEST_ASSERT_TRUE(eng->valve(0).has_target);
+    TEST_ASSERT_TRUE(eng->valve(0).eligible);
+    TEST_ASSERT_TRUE(eng->valve(0).effective <= 300);
+}
+
 void test_manual_targets()
 {
     start(kOneRoom);
@@ -433,6 +478,71 @@ void test_manual_targets()
     mqttTemp(21.0f);
     run(1000);
     TEST_ASSERT_FLOAT_WITHIN(0.1f, 10.0f, eng->zone(0).output);
+}
+
+void test_flow_range()
+{
+    /* flow from 15 % to 70 % of the stroke: positions are spread over it */
+    start(R"({"valves": [{"stroke_lo_pct": 15, "stroke_hi_pct": 70}]})");
+    stmReady(0);
+    run(1000);
+    TEST_ASSERT_EQUAL(ControlEngine::Result::Ok, eng->setManualTarget(0, 500));
+    run(1000);
+    TEST_ASSERT_EQUAL(500, eng->valve(0).effective);
+    TEST_ASSERT_EQUAL(425, eng->valve(0).stroke);
+    eng->setManualTarget(0, 1000);
+    run(1000);
+    TEST_ASSERT_EQUAL(700, eng->valve(0).stroke);
+    eng->setManualTarget(0, 1);
+    run(1000);
+    TEST_ASSERT_EQUAL(151, eng->valve(0).stroke);
+    eng->setManualTarget(0, 0);
+    run(1000);
+    TEST_ASSERT_EQUAL(0, eng->valve(0).stroke); /* closed stays closed */
+    /* the other valves are unchanged */
+    eng->setManualTarget(1, 500);
+    run(1000);
+    TEST_ASSERT_EQUAL(500, eng->valve(1).stroke);
+
+    /* after a restart the position is taken from the stroke on the STM32 */
+    start(R"({"valves": [{"stroke_lo_pct": 15, "stroke_hi_pct": 70}]})");
+    stmReady(425);
+    model.valves[1].target = 100; /* channel 2: no range, stroke = position */
+    run(1000);
+    TEST_ASSERT_EQUAL(500, eng->valve(0).effective);
+    TEST_ASSERT_EQUAL(425, eng->valve(0).stroke);
+    TEST_ASSERT_EQUAL(100, eng->valve(1).effective);
+
+    /* the valve test moves in the stroke, to find the range */
+    TEST_ASSERT_EQUAL(ControlEngine::Result::Ok, eng->testStart(0));
+    eng->setTestTarget(300);
+    run(1000);
+    TEST_ASSERT_EQUAL(300, eng->valve(0).stroke);
+    TEST_ASSERT_EQUAL(273, eng->valve(0).effective);
+    eng->setTestTarget(100);
+    run(1000);
+    TEST_ASSERT_EQUAL(0, eng->valve(0).effective);
+}
+
+void test_flow_range_mapping()
+{
+    vdm::ValveConfig v;
+    TEST_ASSERT_EQUAL(0, vdm::valveStroke(v, 0));
+    TEST_ASSERT_EQUAL(500, vdm::valveStroke(v, 500));
+    TEST_ASSERT_EQUAL(1000, vdm::valvePosition(v, 1000));
+    v.stroke_lo_pct = 20;
+    v.stroke_hi_pct = 60;
+    for (uint16_t p = 1; p <= 1000; p++) {
+        uint16_t st = vdm::valveStroke(v, p);
+        TEST_ASSERT_TRUE(st >= 200 && st <= 600);
+        /* the round trip moves by at most 0.1 % */
+        TEST_ASSERT_UINT16_WITHIN(1, p, vdm::valvePosition(v, st));
+    }
+    for (uint16_t st = 201; st < 600; st++) {
+        TEST_ASSERT_EQUAL(st, vdm::valveStroke(v, vdm::valvePosition(v, st)));
+    }
+    TEST_ASSERT_EQUAL(0, vdm::valvePosition(v, 150));
+    TEST_ASSERT_EQUAL(1000, vdm::valvePosition(v, 800));
 }
 
 void test_snapshot_restore()
@@ -696,6 +806,7 @@ int main()
     RUN_TEST(test_reconfigure_keeps_state);
     RUN_TEST(test_heating_off_goes_to_min_position);
     RUN_TEST(test_factor_and_limits);
+    RUN_TEST(test_valve_test_bypasses_control_limits_and_flow_guard);
     RUN_TEST(test_manual_targets);
     RUN_TEST(test_snapshot_restore);
     RUN_TEST(test_flow_guard_priority_first);
@@ -708,5 +819,7 @@ int main()
     RUN_TEST(test_zone_supply_source_overrides);
     RUN_TEST(test_supply_shown_without_room_temperature);
     RUN_TEST(test_control_sources_text);
+    RUN_TEST(test_flow_range);
+    RUN_TEST(test_flow_range_mapping);
     return UNITY_END();
 }

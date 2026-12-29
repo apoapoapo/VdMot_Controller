@@ -44,6 +44,14 @@ button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var
 label{display:flex;justify-content:space-between;align-items:center;gap:8px}progress{width:200px}
 @media(max-width:700px){main{padding:8px}section{padding:8px}header{padding:8px}td,th{padding:3px 4px}.grid{grid-template-columns:1fr}}
 .chg input{border-color:var(--warn)}small.def{color:var(--warn);font-size:12px}
+/* valve test: large buttons that work with a finger and a long press */
+.vtpos{font-size:28px;font-variant-numeric:tabular-nums;margin:6px 0}.vtpos small{display:block;font-size:13px}
+.vtgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0;max-width:520px}
+.vth{min-height:96px;font-size:20px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;
+touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.vth small{font-size:12px;font-weight:400;color:var(--mut)}.vth.act{background:var(--acc);color:#fff;border-color:var(--acc)}.vth.act small{color:#fff}
+.mv{border-top:1px solid var(--line);padding:5px 0;font-size:13px;font-variant-numeric:tabular-nums}.mv b{font-weight:600}
+.vtsteps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;max-width:520px}.vtsteps button{min-height:48px;touch-action:manipulation;padding:3px 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;max-width:90vw;z-index:9}
 </style></head><body>
 <div id="toast"></div>
@@ -65,12 +73,29 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 <div class="row"><button onclick="calibrate('all')">Calibrate all</button>
 <button onclick="act('detect','all')">Detect all</button><button onclick="act('stop','all')">Stop all</button>
 <label style="gap:4px"><input type=checkbox id=showdis onchange="refresh()"> show disabled channels <span id=ndis class=mut></span></label></div>
-<table><thead><tr><th>#</th><th>Name</th><th>Zone</th><th>State</th><th class="num" title="position reported by the STM32">Actual %</th><th class="num" title="target on the STM32">Target %</th>
+<table><thead><tr><th>#</th><th>Name</th><th>Zone</th><th>State</th><th class="num" title="position reported by the STM32; with a flow range: position in it, the stroke in brackets">Actual %</th><th class="num" title="target on the STM32; with a flow range: position in it, the stroke in brackets">Target %</th>
 <th class="num" title="requested by the controller or a command → sent after min/max and the flow guard">Requested → effective %</th>
 <th title="only for valves without a zone or in a zone in mode manual">Set</th><th class="num" title="motor current while moving">mA</th>
 <th title="cal = calibrated, end = at an endstop, pos? = position not known yet, failsafe = failsafe target">Flags</th>
 <th class="num" title="pulses for a full opening / closing stroke (learned by the calibration)">Strokes open/close</th><th class="num">Moves</th><th></th></tr></thead>
 <tbody id="valves"></tbody></table></section>
+<section><h2>Valve test</h2>
+<p class="intro">Moves one valve by hand, e.g. to find with the flow meter of the manifold where the flow starts and where it stops changing. During the test the valve is not controlled and not limited; the test ends with “End test” or 30 min after the last action, then the valve goes back to its normal position. Positions are % of the calibrated stroke (not of the flow range set in the valve settings); the STM32 skips moves below 0.5 %.</p>
+<div class="row"><select id=vtch onchange="vtSeq=-1;refresh()"></select><button onclick="vtStart()">Start test</button><button onclick="vtEnd()" id=vtendb disabled>End test</button></div>
+<div id=vtbox style="display:none"><div class=vtpos><span id=vtact>–</span><small id=vtinfo class=mut></small></div>
+<div class=vtgrid><button class=vth id=vtclose>▼ Close<small>hold to move</small></button><button class=vth id=vtopen>▲ Open<small>hold to move</small></button></div>
+<div class=vtsteps><button onclick="vtStep(-50)">−5</button><button onclick="vtStep(-10)">−1</button><button onclick="vtStep(-5)">−0.5</button>
+<button onclick="vtStep(5)">+0.5</button><button onclick="vtStep(10)">+1</button><button onclick="vtStep(50)">+5</button></div>
+<div class="row">Go to <input type=number id=vtgo min=0 max=100 step=0.5> % <button onclick="vtGoto()">Go</button></div>
+<div class="row" title="runs into the endstop, beyond 0 % / 100 %, and compares the pulses with the tracked position; then the valve returns to its position">Reference run: <button onclick="vtRef('close')">▼ to the closing endstop</button><button onclick="vtRef('open')">▲ to the open endstop</button></div>
+<p class="intro">The reference run shows the drift of the position tracking under “Runs” and in the log: counted pulses minus the pulses expected from the tracked position (negative: the valve was more closed than tracked when closing, more open when opening). Afterwards the position is set from the endstop.</p></div>
+<h2 style="margin-top:12px">Record a job</h2>
+<p class="intro">Records every pulse edge and the motor current of the next job of the selected valve (a calibration: all its runs; a move: one run), to analyse the pulse detection. Afterwards the ESP32 fetches the data from the STM32 (a few seconds); then it can be downloaded as CSV. Regulation is not interrupted.</p>
+<div class="row"><button onclick="capArm()">Record next job</button><button onclick="capOff()" id=capoffb disabled>Cancel</button><button onclick="capFetch()" id=capfb style="display:none">Fetch again</button><a id=capdl href="/api/capture.csv" style="display:none"><button>Download CSV</button></a></div>
+<div id=capst class=mut>No recording.</div>
+<h2 style="margin-top:12px" title="reported by the STM32 after every motor run">Runs of the selected valve</h2>
+<p class="intro">Pulses: counted while driven + after switching off (requested). Intervals between the pulses min / mean / max; <i>short</i> (below half the average) are extra edges of the pulse detection and are ignored, <i>long</i> (above 1.6 times the typical interval) are missed pulses, up to 2.6 times one pulse is added – a few long ones at an endstop are normal (the motor slows down). <i>re-synced</i>: the typical interval was off by about a factor of two (e.g. from a slow start) and was learned again; the pulses ignored or added because of it are corrected.</p>
+<div id=vtmoves class=mut>No runs yet</div></section>
 </div>
 
 <div class="tab" id="tab-rooms">
@@ -95,9 +120,10 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 <li><b>Enabled</b>: switch off outputs without a valve; the STM32 then neither detects nor moves them, and Home Assistant gets no entities for them.</li>
 <li><b>Short name (HA)</b>: appended to the valve entities in Home Assistant, e.g. "front" → "VdMot Office Valve position front". Empty: nothing if the valve is the only one of its zone, otherwise the name.</li>
 <li><b>Min / Max</b> limit every target; min is the minimum opening, also with the zone off. <b>Factor</b> scales the zone output (simple hydraulic balancing between the circuits of a zone).</li>
-<li><b>Flow priority</b>: these valves are opened first to reach the minimum total opening (Settings → Flow guard).</li></ul></details>
+<li><b>Flow priority</b>: these valves are opened first to reach the minimum total opening (Settings → Flow guard).</li>
+<li><b>Flow from / to</b>: the stroke (in % of the calibrated working range) where the flow starts and where it stops rising, found with the valve test and the flow meter of the manifold. All positions of this valve (controller, Set, Home Assistant, Min/Max) are then spread over this part of the stroke: 0 % stays fully closed, 1 % is just at “flow from”, 100 % is at “flow to”. The overview shows the stroke in brackets. 0 / 100 = no change.</li></ul></details>
 <table><thead><tr><th>#</th><th title="off: the STM32 ignores this output">Enabled</th><th>Name</th><th title="name suffix in Home Assistant">Short name (HA)</th><th>Zone</th>
-<th title="minimum opening">Min %</th><th title="maximum opening">Max %</th><th title="scales the zone output">Factor %</th><th title="opened first for the minimum total opening">Flow priority</th></tr></thead><tbody id="evalves"></tbody></table>
+<th title="minimum opening">Min %</th><th title="maximum opening">Max %</th><th title="scales the zone output">Factor %</th><th title="opened first for the minimum total opening">Flow priority</th><th title="stroke % where the flow starts (position 1 %)">Flow from %</th><th title="stroke % where the flow stops rising (position 100 %)">Flow to %</th></tr></thead><tbody id="evalves"></tbody></table>
 <div class="row"><button class="p" onclick="saveValves()">Save valves</button></div></section>
 <section><h2>Temperature sources</h2>
 <p class="intro">Temperatures from 1-Wire sensors (offered below the table when found on the bus) or from MQTT, e.g. Home Assistant.</p>
@@ -153,7 +179,17 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px}prog
 <div class="row"><span id="prev" class="mut"></span><button id="rb" onclick="if(confirm('Start the previous ESP32 firmware (e.g. the legacy 1.x)?'))act('esp/rollback')">Start previous ESP32 firmware</button></div></section>
 <section><h2>1-Wire bus</h2><div class="row"><button onclick="act('scan')">Search bus</button><span id="scan" class="mut"></span></div>
 <table><thead><tr><th>ROM id</th><th>Type</th><th class="num">Value</th><th>Status</th><th class="num">Age s</th><th>Source</th></tr></thead>
-<tbody id="sensors"></tbody></table></section>
+<tbody id="sensors"></tbody></table>
+<details class="exp" id="calbox"><summary>Calibrate the temperature sensors (water bath)</summary>
+<p class="intro">Put all sensors together into a glass of water and wait a few minutes until they have its temperature, then start. The ESP32 collects every reading of every sensor for the chosen time (the page may be closed meanwhile); the 1-Wire interval is 5 s during the run and set back afterwards. Without a reference the sensors are matched to each other: per measurement cycle the median of all sensors is taken, the new offset is minus the sensor's mean deviation from it (a slowly changing water temperature or a missed reading does not matter). With a reference (a good thermometer, or ice water: 0 °C) the offset is the reference minus the sensor's mean; keep the water temperature steady then. Only the checked sensors are written.</p>
+<div class="row">Duration <input type=number id=calmin min=1 max=120 value=10> min
+<button onclick="calStart()">Start</button><button onclick="calStop()">Stop</button>
+Reference <input type=number id=calref step=0.01 placeholder="mean" oninput="renderCal()"> °C <span id=calst class=mut></span></div>
+<table><thead><tr><th title="write the new offset of this sensor">Apply</th><th>ROM id</th><th>Source</th><th class="num">Readings</th><th class="num">Mean °C</th>
+<th class="num" title="max − min during the run">Spread K</th><th class="num" title="mean deviation from the median of all sensors per cycle">Deviation K</th><th class="num">Offset now</th><th class="num">New offset</th><th class="num" title="mean + new offset">Corrected °C</th></tr></thead>
+<tbody id="calt"></tbody></table>
+<div class="row"><button class="p" id=calapply onclick="calApply()" disabled>Apply offsets</button>
+<span class=mut>Writes the new offsets into the temperature sources; sensors that are no source yet get theirs when added.</span></div></details></section>
 <section><h2>Diagnostics</h2>
 <div class="row">ESP32 memory used <progress id="heapbar" max="100" value="0"></progress><span id="heaptxt" class="mut"></span></div>
 <div class="grid" id="diag"></div>
@@ -178,15 +214,17 @@ const SYSF=[['link_timeout_s','Link timeout s','If the STM32 hears nothing from 
 ['sensor_interval_s','1-Wire interval s','How often the 1-Wire sensors are read.'],
 ['recal_after_moves','Recalibrate after moves','Automatic recalibration after this many moves. 0 = off.'],
 ['recal_after_days','Recalibrate after days','Automatic recalibration after this many days of operation. 0 = off.']];
-const MOTF=[['endstop_factor_open','Endstop factor opening (×0.1)','Endstop when the current exceeds the mean current of the move × factor/10 (17 = 1.7×). Higher: less sensitive (against false endstops of stiff valves); lower: stops earlier.'],
-['endstop_factor_close','Endstop factor closing (×0.1)','As above, while closing.'],
+const MOTF=[['endstop_factor_open','Endstop factor opening (×0.1)','Endstop when the current exceeds the running current of the move × factor/10 (17 = 1.7×; the running current is measured from 1.5 s after the start, before that the stored mean is used). Higher: less sensitive (against false endstops of stiff valves); lower: stops earlier.'],
+['endstop_factor_close','Endstop factor closing (×0.1)','As above, while closing. Near the closing endstop the force on the valve rises gradually, so this decides how hard the valve is pressed: 12 stops shortly after the rise begins (about 200 pulses), 17 presses about three times as far.'],
 ['endstop_abs_ma','Endstop current limit mA','This current always counts as endstop (safety limit).'],
 ['inrush_blank_ms','Inrush blanking ms','The current peak when the motor starts is ignored for this time.'],
 ['opencircuit_ma10','Open circuit threshold (0.1 mA)','Below this current no motor is assumed …'],
 ['opencircuit_ms','Open circuit time ms','… if it lasts this long without interruption.'],
 ['move_timeout_s','Move timeout s','Longest single move; then the fault "timeout".'],
 ['min_stroke_counts','Minimum stroke pulses','A calibration with fewer pulses fails (HmIP-VdMot: about 3100–4400).'],
-['max_calib_retries','Calibration retries','Retries after a failed calibration.']];
+['max_calib_retries','Calibration retries','Retries after a failed calibration.'],
+['brake_mode','Brake at the target','0 = off: the driver switches off and the motor runs out without current, so these pulses are not counted (measured: up to ~50 pulses per stop). 1 = alternate: the direction is toggled every 1 ms for the braking time (0 V on average, cannot turn the motor back). 2 = reverse: driven backwards for the braking time (stronger, may turn back if too long). 3 = reverse until the motor stands (at least 20 ms; after the first edge while braking, no edge for about 3 pulse intervals), the braking time is the maximum (recommended: 40). Reverse braking also ends after the 5th edge (2–3 are normal while the motor slows down).'],
+['brake_ms','Braking time ms','1–100 ms; only with a brake mode (mode 3: the maximum). Default: mode 3, 40 ms.']];
 /* [key, label, type, help] */
 const FORMS={hvac:[['mode','Mode','sel:auto|heat|cool','auto: heat or cool from the supply temperature. heat / cool: only this one, the other pauses (e.g. set by Home Assistant from the heat pump).'],
 ['supply_source','Supply temperature','src','Default for all zones; a zone can use its own (Rooms & valves). Without one, zones never pause.'],
@@ -204,6 +242,9 @@ mqtt:[['enabled','Enabled','bool',''],['host','Broker host','text','Host name or
 let formsDone=false,editing=new Set(),CFG=null,lastState=null;
 const $=id=>document.getElementById(id);
 const pct=v=>v===65535||v===undefined?'?':(v/10).toFixed(1);
+/* stroke from the STM32 -> position in the flow range of the valve (stroke in brackets) */
+function vpos(cv,s){if(s===65535||s===undefined||!cv||cv.stroke_lo===undefined)return pct(s);const lo=cv.stroke_lo*10,hi=cv.stroke_hi*10;
+return pct(s<=lo?0:s>=hi?1000:Math.round((s-lo)*1000/(hi-lo)))+' ('+pct(s)+')'}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 let toastT=0;function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',4000)}
 /* tabs */
@@ -212,13 +253,14 @@ document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttr
 window.addEventListener('hashchange',tab);tab();
 const DONE={'stm32/reset':'Restart sent – the STM32 restarts (see boot # and log)','stm32/hardreset':'Reset pulse sent – only reaches the STM32 with jumper X20',
 calibrate:'Calibration scheduled',detect:'Detection scheduled',stop:'Stop sent',scan:'Bus search started',target:'Target sent',zone:'Zone changed',
-'config/system':'System settings saved','config/motor':'Motor parameters saved','config/channels':'Channels saved',reboot:'ESP32 restarts…','link/pause':'Link pause changed','esp/rollback':'Starting the previous firmware…'};
+'config/system':'System settings saved','config/motor':'Motor parameters saved','config/channels':'Channels saved',reboot:'ESP32 restarts…','link/pause':'Link pause changed','onewire/calibration':'Calibration changed','esp/rollback':'Starting the previous firmware…'};
 async function req(path,opt){let j;const c=new AbortController();const t=setTimeout(()=>c.abort(),8000);
 try{const r=await fetch('/api/'+path,Object.assign({method:'POST',signal:c.signal},opt));j=await r.json().catch(()=>({ok:false,error:'HTTP '+r.status}))}
 catch(e){j={ok:false,error:c.signal.aborted?'no answer from the ESP32':'ESP32 not reachable'}}finally{clearTimeout(t)}return j}
 /* actions are sent url-encoded (the ESP32 web server does not handle empty multipart bodies) */
 async function post(path,body){const j=await req(path,{body:new URLSearchParams(body||undefined)});
 if(!j.ok)alert(j.error||'failed');else toast(DONE[path]||'Done');refresh();return j}
+function vtRef(e){const f=new FormData();f.append('ch',$('vtch').value);f.append('endstop',e);post('reference',f)}
 function act(a,ch){const f=new FormData();if(ch!==undefined)f.append('ch',ch);post(a,f)}
 function calibrate(ch){if(confirm(ch==='all'?'Calibrate all enabled valves? Each one runs fully open and closed, one after another (about 2 minutes per valve); calibrated valves wait fully open.'
 :`Calibrate valve ${ch+1}? It runs fully open and closed (about 2 minutes).`))act('calibrate',ch)}
@@ -288,7 +330,8 @@ function renderValves(){$('evalves').innerHTML=CFG.valves.map((v,i)=>`<tr data-i
 <td><input class=s data-k=short_name value="${esc(v.short_name||'')}"></td>
 <td><select data-k=zone>${opt('','– none –',!v.zone)}${CFG.zones.map(z=>opt(z.id,z.name,z.id===v.zone)).join('')}</select></td>
 <td><input type=number data-k=min_pct min=0 max=100 value=${v.min_pct}></td><td><input type=number data-k=max_pct min=0 max=100 value=${v.max_pct}></td>
-<td><input type=number data-k=factor_pct min=10 max=250 value=${v.factor_pct}></td><td><input type=checkbox data-k=flow_priority${v.flow_priority?' checked':''}></td></tr>`).join('');
+<td><input type=number data-k=factor_pct min=10 max=250 value=${v.factor_pct}></td><td><input type=checkbox data-k=flow_priority${v.flow_priority?' checked':''}></td>
+<td><input type=number data-k=stroke_lo_pct min=0 max=90 value=${v.stroke_lo_pct??0}></td><td><input type=number data-k=stroke_hi_pct min=10 max=100 value=${v.stroke_hi_pct??100}></td></tr>`).join('');
 enabledDone=false;renderEnabled(lastState)}
 /* the enabled boxes are filled once per rendering; after a change the
  * wanted state is shown until the STM32 reports it */
@@ -309,7 +352,29 @@ function renderSources(){$('esources').innerHTML=ED.sources.map((s,i)=>{const m=
 <td><button onclick="collectSources();ED.sources.splice(${i},1);renderSources()">Delete</button></td></tr>`}).join('')||'<tr><td colspan=11 class=mut>No sources</td></tr>';renderUnused()}
 function collectSources(){document.querySelectorAll('#esources tr[data-i]').forEach(tr=>Object.assign(ED.sources[tr.dataset.i],rowVals(tr)))}
 function addSource(type,rom){collectSources();ED.sources.push(type==='mqtt'?{name:'MQTT '+(ED.sources.length+1),type,topic:'',field:'',offset:0,max_age_s:3600}
-:{name:'Sensor '+rom.slice(-5),type,rom,offset:0,max_age_s:300});renderSources()}
+:{name:'Sensor '+rom.slice(-5),type,rom,offset:calPending[rom]??0,max_age_s:300});renderSources()}
+/* ---------------- 1-Wire calibration ---------------- */
+let CAL=null;const calExcl=new Set(),calPending={};
+async function loadCal(){const r=await fetch('/api/onewire/calibration').catch(()=>null);if(!r||!r.ok)return;CAL=await r.json();renderCal()}
+function calStart(){const f=new FormData();f.append('action','start');f.append('minutes',$('calmin').value);calExcl.clear();post('onewire/calibration',f).then(loadCal)}
+function calStop(){const f=new FormData();f.append('action','stop');post('onewire/calibration',f).then(loadCal)}
+function calRef(){const v=$('calref').value;return v===''?null:Number(v)}
+/* new offset: reference - mean, or without reference -deviation from the median */
+function calOff(ref,s){if(!s.samples)return null;const o=ref!==null?ref-s.mean:s.dev_samples?-s.dev:null;return o===null?null:Math.round(o*100)/100}
+function calToggle(rom,on){if(on)calExcl.delete(rom);else calExcl.add(rom);renderCal()}
+function renderCal(){if(!CAL||!CFG)return;const ref=calRef();
+$('calst').textContent=(CAL.state==='running'?`running: ${Math.floor(CAL.elapsed_s/60)} of ${CAL.duration_s/60} min`:CAL.state==='done'?`done after ${Math.round(CAL.elapsed_s/60)} min`:'')+(CAL.state!=='idle'?` · ${CAL.cycles} cycles`+(ref===null?' · offsets relative to the median':` · reference ${ref.toFixed(2)} °C`):'');
+const src=rom=>CFG.sources.find(x=>x.type==='onewire'&&x.rom===rom);
+$('calt').innerHTML=CAL.sensors.map(s=>{const q=src(s.rom),o=calOff(ref,s);return `<tr><td><input type=checkbox${calExcl.has(s.rom)?'':' checked'} onchange="calToggle('${s.rom}',this.checked)"></td>
+<td>${s.rom}</td><td>${esc(q?q.name:'')}</td><td class=num>${s.samples}</td><td class=num>${s.samples?s.mean.toFixed(3):'–'}</td>
+<td class="num ${s.samples&&s.max-s.min>0.3&&ref!==null?'warn':''}">${s.samples?(s.max-s.min).toFixed(2):'–'}</td><td class=num>${s.dev_samples?s.dev.toFixed(3):'–'}</td><td class=num>${q?Number(q.offset).toFixed(2):'–'}</td>
+<td class="num ${o!==null&&Math.abs(o)>10?'bad':''}">${o===null?'–':o.toFixed(2)}</td><td class=num>${o===null?'–':(s.mean+o).toFixed(2)}</td></tr>`}).join('')||'<tr><td colspan=10 class=mut>No run yet</td></tr>';
+$('calapply').disabled=!(CAL.state==='done'&&CAL.sensors.some(s=>!calExcl.has(s.rom)&&calOff(ref,s)!==null))}
+function calApply(){const ref=calRef();collectSources();let n=0,later=0,skip=0;
+CAL.sensors.forEach(s=>{if(calExcl.has(s.rom))return;const o=calOff(ref,s);if(o===null)return;if(Math.abs(o)>10){skip++;return}
+const q=ED.sources.find(x=>x.type==='onewire'&&x.rom===s.rom);if(q){q.offset=o;n++}else{calPending[s.rom]=o;later++}});
+if(!confirm(`Set the offsets of ${n} temperature sources?`+(later?` ${later} sensor(s) are no source yet and get their offset when added.`:'')+(skip?` ${skip} offset(s) above 10 K are skipped.`:'')))return;
+saveSection('sources',ED.sources.map(s=>{const o=Object.assign({},s);if(!o.id)delete o.id;return o}),'Offsets saved')}
 function saveSources(){collectSources();saveSection('sources',ED.sources.map(s=>{const o=Object.assign({},s);if(!o.id)delete o.id;return o}),'Sources saved')}
 const isTemp=k=>k===1||k===4;
 function renderUnused(){if(!lastState||!CFG)return;const used=new Set(ED.sources.filter(s=>s.type==='onewire').map(s=>s.rom));
@@ -371,12 +436,13 @@ const showDis=$('showdis').checked;let nDis=0;
 s.valves.forEach(v=>{const row=$('vr'+v.ch),c=row.cells;const cv=s.ctl.valves[v.ch];
 if(v.mode===0)nDis++;row.style.display=v.mode===0&&!showDis?'none':'';c[1].textContent=cv.name;c[2].textContent=zname(cv.zone);
 c[3].className=v.mode===8?'bad':(v.mode===2||v.mode===0?'mut':'');
-c[3].textContent=(MODES[v.mode]||v.mode)+(v.fault?' – '+FAULTS[v.fault]:'');c[4].textContent=pct(v.actual);c[5].textContent=pct(v.target);
+c[3].textContent=(MODES[v.mode]||v.mode)+(v.fault?' – '+FAULTS[v.fault]:'');c[4].textContent=vpos(cv,v.actual);c[5].textContent=vpos(cv,v.target);
 c[6].textContent=cv.effective===undefined?'–':(cv.requested!==cv.effective?pct(cv.requested)+' → ':'')+pct(cv.effective);
 const i=$('t'+v.ch);if(!editing.has('t'+v.ch)&&document.activeElement!==i)i.value=(cv.effective??v.target)/10;
-i.disabled=$('b'+v.ch).disabled=cv.controlled;i.title=cv.controlled?'set by the zone controller':'';
-c[8].textContent=(v.current/10).toFixed(1);c[9].textContent=flags(v.flags);c[10].textContent=(v.open_counts??'')+'/'+(v.close_counts??'');c[11].textContent=v.moves??''});
-$('ndis').textContent=nDis?`(${nDis})`:'';
+i.disabled=$('b'+v.ch).disabled=cv.controlled||!!cv.test;i.title=cv.test?'valve test':cv.controlled?'set by the zone controller':'';
+if(cv.test)c[3].textContent+=' (test)';
+c[8].textContent=(v.current/10).toFixed(1);c[9].textContent=flags(v.flags);c[10].textContent=(v.open_counts??'')+'/'+(v.close_counts??'')+(v.top_counts||v.bottom_counts?` (0–100 %: ${v.close_counts-v.top_counts-v.bottom_counts})`:'');c[10].title=v.top_counts||v.bottom_counts?`0 %: ${v.bottom_counts} pulses above the closing endstop (force starts to rise); 100 %: ${v.top_counts} pulses below the open endstop (pin contact)`:'';c[11].textContent=v.moves??''});
+$('ndis').textContent=nDis?`(${nDis})`:'';renderVt(s);
 const srcByRom={};if(CFG)CFG.sources.forEach(x=>{if(x.type==='onewire')srcByRom[x.rom]=x.name});
 $('sensors').innerHTML=s.sensors.map(x=>{const t=x.kind===2||x.kind===3;return `<tr><td>${x.rom}</td><td>${KINDS[x.kind]||x.kind}</td>
 <td class=num>${x.age===65535?'':(x.value/1000).toFixed(t?3:2)}</td><td class="${x.status?'warn':''}">${SSTAT[x.status]||x.status}</td><td class=num>${x.age===65535?'':x.age}</td>
@@ -395,14 +461,62 @@ if(ask)$('upd').textContent='Press the RESET button on the STM32 (BlackPill) now
 const e=s.esp;if(e.heap_size){const used=100-e.heap*100/e.heap_size,peak=100-e.heap_min*100/e.heap_size;$('heapbar').value=used;
 $('heaptxt').textContent=`${used.toFixed(0)} % (${(e.heap/1024).toFixed(0)} of ${(e.heap_size/1024).toFixed(0)} kB free) · peak ${peak.toFixed(0)} % · largest free block ${(e.heap_block/1024).toFixed(0)} kB`}
 const d=Object.assign({},s.link.stats,s.diag||{});$('diag').innerHTML=Object.entries(d).map(([k,v])=>`<span>${esc(k)}: <b>${esc(v)}</b></span>`).join('');
-lastUptime=s.esp.uptime_s;if(location.hash==='#sys')loadLog()}
+lastUptime=s.esp.uptime_s;if(location.hash==='#sys'){loadLog();if($('calbox').open||(CAL&&CAL.state==='running'))loadCal()}}
 /* the log has its own request, only while the System tab is open */
 let lastUptime=0;
 async function loadLog(){let l;try{const r=await fetch('/api/log');if(!r.ok)return;l=await r.json()}catch(e){return}
 /* log times: ESP32 milliseconds since start → clock time of the browser */
 const t0=Date.now()-lastUptime*1000;
 $('log').innerHTML=l.sort((a,b)=>b.ms-a.ms).map(e=>`<tr><td class=mut>${new Date(t0+e.ms).toLocaleTimeString()}</td><td>${e.src==='esp'?'ESP32':'STM32'}</td><td class="${['bad','warn','',''][e.level]}">${['error','warn','info','debug'][e.level]}</td><td>${esc(e.text)}</td></tr>`).join('')}
-loadCfg().then(refresh);setInterval(refresh,2000);
+/* ---------------- valve test ---------------- */
+let vtCh=-1,vtDown=0,vtQ=Promise.resolve(),vtOpts='';
+/* one request after the other, so a release never overtakes its press */
+function vt(action,extra){const body=new URLSearchParams(Object.assign({action},extra||{}));
+vtQ=vtQ.then(()=>req('valvetest',{body})).then(j=>{if(!j.ok)toast(j.error||'failed');refresh()});return vtQ}
+function vtStart(){vt('start',{ch:$('vtch').value})}
+function vtEnd(){vtUp();vt('end')}
+function vtStep(d){vt('step',{delta:d})}
+function vtGoto(){if($('vtgo').value!=='')vt('goto',{pos:$('vtgo').value})}
+function vtUp(){if(!vtDown)return;vtDown=0;$('vtopen').classList.remove('act');$('vtclose').classList.remove('act');vt('release')}
+function vtHold(id,dir){const b=$(id);
+b.addEventListener('pointerdown',e=>{e.preventDefault();if(vtDown||vtCh<0)return;vtDown=dir;b.classList.add('act');try{b.setPointerCapture(e.pointerId)}catch(x){}vt(dir>0?'open':'close')});
+['pointerup','pointercancel','lostpointercapture'].forEach(t=>b.addEventListener(t,vtUp));
+b.addEventListener('contextmenu',e=>e.preventDefault())}
+vtHold('vtopen',1);vtHold('vtclose',-1);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)vtUp()});window.addEventListener('blur',vtUp);
+function capArm(){if($('vtch').value==='')return;post('capture',{ch:$('vtch').value}).then(j=>{if(!j.ok)toast(j.error||'failed');refresh()})}
+function capOff(){post('capture',{ch:'off'}).then(()=>refresh())}
+function capFetch(){post('capture',{ch:'fetch'}).then(()=>refresh())}
+function renderCap(c){let t='No recording.';if(c){const v='valve '+(c.ch+1);
+if(c.state==='armed')t=`Waiting for the next job of ${v}, e.g. “Calibrate” or a move in the valve test.`;
+else if(c.state==='recording')t=`Recording ${v} …`;
+else if(c.state==='done')t=c.ready?`Recorded: ${v}, ${c.runs} run(s), ${c.edges} edges, ${c.samples} current samples`+(c.overflow?' – buffer full, the rest of the job is missing':''):c.fetching?`Fetching from the STM32: ${Math.round(c.got*100/Math.max(1,c.edges+c.samples))} %`:`Recorded on the STM32, not fetched`+(c.error?': '+c.error:'')}
+$('capst').textContent=t;$('capfb').style.display=c&&c.state==='done'&&!c.ready&&!c.fetching?'':'none';$('capdl').style.display=c&&c.ready?'':'none';$('capoffb').disabled=!c||c.state!=='armed'}
+function renderVt(s){vtCh=s.ctl.valves.findIndex(v=>v.test);renderCap(s.capture);
+const o=s.valves.filter(v=>v.mode!==0).map(v=>`<option value=${v.ch}>Valve ${v.ch+1}${s.ctl.valves[v.ch].name?' – '+esc(s.ctl.valves[v.ch].name):''}</option>`).join('');
+if(o!==vtOpts){const k=$('vtch').value;$('vtch').innerHTML=o;vtOpts=o;if(k!=='')$('vtch').value=k}
+if(vtCh>=0)$('vtch').value=vtCh;$('vtch').disabled=vtCh>=0;$('vtendb').disabled=vtCh<0;$('vtbox').style.display=vtCh>=0?'':'none';
+/* runs of the tested valve, else of the selected one (no test needed) */
+const mch=vtCh>=0?vtCh:Number($('vtch').value);
+if($('vtch').value!==''&&(s.move_seq!==vtSeq||vtMovesCh!==mch)){vtSeq=s.move_seq;vtMovesCh=mch;loadMoves(mch)}
+if(vtCh<0)return;const v=s.valves[vtCh];
+$('vtact').textContent=pct(v.actual)+' %';
+$('vtinfo').textContent=`target ${pct(v.target)} % · ${MODES[v.mode]||v.mode}${v.fault?' – '+FAULTS[v.fault]:''}`+(v.current?` · ${(v.current/10).toFixed(0)} mA`:'')+(flags(v.flags)?' · '+flags(v.flags):'')
++(v.mode===2?' – no motor current: is the valve plugged in? “Detect” checks again.':v.actual===65535?' – position not known yet (reference run or calibration pending)':'')}
+const JOBS=['move','reference','calibration','detection'],ENDS=['target','endstop','open circuit','overcurrent','timeout','no pulses','stopped','endstop too early, checked again'];
+let vtSeq=-1,vtMovesCh=-1;
+/* classes of the interval / running average, see EVT_MOVE */
+const HIST=['<0.25','0.25–0.5','0.5–0.75','0.75–0.88','0.88–1.13','1.13–1.25','1.25–1.5','1.5–1.75','1.75–2.25','2.25–2.75','>2.75'];
+const loadTxt=m=>{const N=65535;if(m.plateau_ma10===undefined||m.plateau_ma10===N)return'';return`<br>load: running ${(m.plateau_ma10/10).toFixed(1)} mA${m.settle!==N?` · reached after ${m.settle} pulses`:''}${m.tail!==N?` · rising for the last ${m.tail} pulses`:''}`};
+const histTxt=h=>{if(!h)return'';const t=h.reduce((a,b)=>a+b,0);if(!t)return'';const o=h.map((n,i)=>i!==4&&n?HIST[i]+': '+n:'').filter(x=>x);
+return `<br>interval / typical: ${Math.round(h[4]*100/t)} % within 0.88–1.13`+(o.length?' · '+o.join(' · '):'')};
+async function loadMoves(ch){const r=await fetch('/api/moves?ch='+ch).catch(()=>null);if(!r||!r.ok||ch!==vtMovesCh)return;const j=await r.json();
+const ms=v=>(v/100).toFixed(1);
+$('vtmoves').innerHTML=j.moves.slice(0,12).map(m=>`<div class=mv><b>${new Date(Date.now()-m.age_s*1000).toLocaleTimeString()} ${m.open?'▲ open':'▼ close'}</b> ${JOBS[m.job]||m.job} · <b>${pct(m.from)} → ${pct(m.to)} %</b>${m.job===0?` (target ${pct(m.target)})`:''}
+<br>pulses <b>${m.pulses}</b> + ${m.coast}${m.job===1?(m.target_pulses?` (expected ${m.target_pulses}, <b>drift ${m.pulses-m.target_pulses>0?'+':''}${m.pulses-m.target_pulses}</b>)`:' (to the endstop)'):m.target_pulses?` (${m.target_pulses})`:' (to the endstop)'} · ${(m.ms/1000).toFixed(1)} s · ${(m.mean_ma10/10).toFixed(0)} mA
+<br>intervals ${ms(m.iv_min)} / ${ms(m.iv_mean)} / ${ms(m.iv_max)} ms · <span class="${m.iv_short?'warn':''}">short ${m.iv_short}</span>${m.rejected?` (${m.rejected} ignored)`:''} · <span class="${m.iv_long?'warn':''}">long ${m.iv_long}</span>${m.inserted?` (${m.inserted} added)`:''}${m.resync?` · <span class="warn">re-synced ${m.resync}×</span>`:''}${m.pattern?` · pattern ${m.pattern}`:''} · <span class="${m.end===0||m.end===1?'':'warn'}">end: ${ENDS[m.end]||m.end}</span>${histTxt(m.hist)}${loadTxt(m)}</div>`).join('')||'No runs yet'}
+function loop(){refresh().finally(()=>setTimeout(loop,vtCh>=0?800:2000))}
+loadCfg().then(loop);
 </script></body></html>)HTML";
 
 } // namespace app

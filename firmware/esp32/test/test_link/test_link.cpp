@@ -96,6 +96,8 @@ struct Stm {
         for (int ch = 2; ch < 12; ch++)
             board.v[ch].connected = false;
         board.v[0].x = x0;
+        static vdm::RunCapture capture;
+        vm.setCaptureBuffer(&capture);
         for (uint32_t i = 0; i < 3; i++) {
             sim::OwDevice d = sim::makeDevice(vdm::onewire::kFamilyDs18b20, 0x40 + i);
             d.temp_mc = 21000 + (int32_t)i * 100;
@@ -216,6 +218,149 @@ static void test_target_via_link(void)
     }
     TEST_ASSERT_TRUE(logged);
     TEST_ASSERT_TRUE(r.m().detail_valid[0]);
+
+    /* run reports: the last one of valve 1 is the move to 65 % */
+    int last = -1;
+    for (uint8_t i = 0; i < r.m().move_count; i++) {
+        if (r.m().move(i).m.channel == 0) {
+            last = i;
+        }
+    }
+    TEST_ASSERT_TRUE(last >= 0);
+    const vdm_evt_move_t &mv = r.m().move(static_cast<uint8_t>(last)).m;
+    TEST_ASSERT_EQUAL_UINT8(VDM_JOB_MOVE, mv.job);
+    TEST_ASSERT_EQUAL_UINT16(650, mv.target);
+    TEST_ASSERT_EQUAL_UINT16(s.actual, mv.to);
+}
+
+static void test_detail_follows_calibration(void)
+{
+    /* the detail of a calibrated valve is fetched right away, not in the
+     * round robin over all channels */
+    Rig r;
+    uint32_t ms = 0;
+    while (!r.m().calibration_valid[0] && ms < 10u * 60u * 1000u) {
+        r.runMs(10);
+        ms += 10;
+    }
+    TEST_ASSERT_TRUE(r.m().calibration_valid[0]);
+    r.runMs(500);
+    TEST_ASSERT_TRUE(r.m().detail_valid[0]);
+    TEST_ASSERT_EQUAL_UINT32(r.m().calibration[0].open_counts, r.m().details[0].open_counts);
+    TEST_ASSERT_EQUAL_UINT32(r.m().calibration[0].close_counts, r.m().details[0].close_counts);
+}
+
+struct TestSink : vdm::CaptureSink {
+    vdm_capture_info_t info{};
+    std::vector<uint16_t> iv;
+    std::vector<uint8_t> cls;
+    std::vector<int16_t> ma10;
+    int begins = 0;
+    int ends = 0;
+    bool captureBegin(const vdm_capture_info_t &i) override
+    {
+        info = i;
+        iv.clear();
+        cls.clear();
+        ma10.clear();
+        begins++;
+        return true;
+    }
+    void captureChunk(const vdm_capture_chunk_t &c) override
+    {
+        for (uint8_t k = 0; k < c.count; k++) {
+            if (c.part == VDM_CAPTURE_PART_EDGES) {
+                iv.push_back(c.iv_us[k]);
+                cls.push_back(c.cls[k]);
+            } else {
+                ma10.push_back(c.ma10[k]);
+            }
+        }
+    }
+    void captureEnd(const vdm_capture_info_t &) override
+    {
+        ends++;
+    }
+};
+
+static void test_capture_via_link(void)
+{
+    Rig r;
+    TestSink sink;
+    r.client.setCaptureSink(&sink);
+    r.runMs(2000);
+    TEST_ASSERT_TRUE(r.client.setTarget(0, 650));
+    r.runMs(5u * 60u * 1000u);
+    TEST_ASSERT_TRUE(r.client.captureArm(0));
+    r.runMs(500);
+    TEST_ASSERT_TRUE(r.m().capture_valid);
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_ARMED, r.m().capture.state);
+    TEST_ASSERT_TRUE(r.client.setTarget(0, 300));
+    r.runMs(60000);
+    const vdm_capture_info_t &ci = r.m().capture;
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, ci.state);
+    TEST_ASSERT_TRUE(r.m().capture_complete);
+    TEST_ASSERT_FALSE(r.m().capture_fetching);
+    TEST_ASSERT_EQUAL_INT(1, sink.begins);
+    TEST_ASSERT_EQUAL_INT(1, sink.ends);
+    TEST_ASSERT_EQUAL_UINT8(1, ci.runs);
+    TEST_ASSERT_EQUAL_UINT8(0, ci.run[0].open);
+    TEST_ASSERT_TRUE(ci.edges > 1000);
+    TEST_ASSERT_EQUAL_size_t(ci.edges, sink.iv.size());
+    TEST_ASSERT_EQUAL_size_t(ci.samples, sink.ma10.size());
+    const vdm::RunCapture *rc = r.stm->vm.captureBuffer();
+    TEST_ASSERT_EQUAL_MEMORY(rc->iv_us, sink.iv.data(), ci.edges * sizeof(uint16_t));
+    TEST_ASSERT_EQUAL_MEMORY(rc->cls, sink.cls.data(), ci.edges);
+    TEST_ASSERT_EQUAL_MEMORY(rc->ma10, sink.ma10.data(), ci.samples * sizeof(int16_t));
+    TEST_ASSERT_EQUAL_UINT32(0, r.m().stats.timeouts);
+    /* nothing is fetched twice */
+    r.runMs(20000);
+    TEST_ASSERT_EQUAL_INT(1, sink.begins);
+
+    /* the ESP32 restarts: it finds the finished capture and fetches it */
+    r.restartEsp();
+    TestSink sink2;
+    r.client.setCaptureSink(&sink2);
+    r.runMs(20000);
+    TEST_ASSERT_TRUE(r.m().capture_complete);
+    TEST_ASSERT_EQUAL_UINT8(VDM_CAPTURE_DONE, r.m().capture.state);
+    TEST_ASSERT_EQUAL_size_t(ci.edges, sink2.iv.size());
+    TEST_ASSERT_EQUAL_INT(0, r.m().capture_error[0]);
+
+    /* fetch again on request; a lost STM32 capture gives an error */
+    TEST_ASSERT_TRUE(r.client.captureFetch());
+    r.runMs(20000);
+    TEST_ASSERT_EQUAL_INT(2, sink2.begins);
+    TEST_ASSERT_TRUE(r.m().capture_complete);
+    r.reboot(0.3);
+    r.runMs(3000);
+    TEST_ASSERT_TRUE(r.client.captureFetch());
+    r.runMs(3000);
+    TEST_ASSERT_FALSE(r.m().capture_complete);
+    TEST_ASSERT_FALSE(r.m().capture_fetching);
+    TEST_ASSERT_TRUE(strstr(r.m().capture_error, "status") != nullptr);
+}
+
+static void test_raw_request(void)
+{
+    Rig r;
+    r.runMs(2000);
+    TEST_ASSERT_TRUE(r.client.rawRequest(7, VDM_MSG_GET_DIAG, nullptr, 0));
+    r.runMs(200);
+    TEST_ASSERT_EQUAL_UINT16(7, r.m().raw.id);
+    TEST_ASSERT_TRUE(r.m().raw.answered);
+    TEST_ASSERT_EQUAL_UINT8(VDM_OK, r.m().raw.payload[0]);
+    TEST_ASSERT_EQUAL_UINT8(1u + VDM_DIAG_LEN, r.m().raw.len);
+    const uint8_t ch = 0;
+    TEST_ASSERT_TRUE(r.client.rawRequest(8, VDM_MSG_GET_VALVE_DETAIL, &ch, 1));
+    TEST_ASSERT_TRUE(r.client.rawRequest(9, 0x7E, nullptr, 0));
+    r.runMs(300);
+    TEST_ASSERT_EQUAL_UINT16(9, r.m().raw.id);
+    TEST_ASSERT_EQUAL_UINT8(VDM_ERR_UNKNOWN_MSG, r.m().raw.payload[0]);
+    TEST_ASSERT_FALSE(r.client.rawRequest(0, VDM_MSG_PING, nullptr, 0));
+    TEST_ASSERT_FALSE(r.client.rawRequest(10, VDM_EVT_MOVE, nullptr, 0));
+    uint8_t big[vdm::LinkClient::kRequestMax + 1] = {};
+    TEST_ASSERT_FALSE(r.client.rawRequest(11, VDM_MSG_PING, big, sizeof(big)));
 }
 
 static void test_noisy_wire(void)
@@ -405,6 +550,42 @@ static void test_unplug_and_replug_are_logged(void)
     TEST_ASSERT_TRUE(logHas(r, "valve 2 connected again"));
 }
 
+static void test_reference_run_logs_the_drift(void)
+{
+    Rig r;
+    r.client.setTarget(0, 500);
+    r.runMs(5u * 60u * 1000u);
+    TEST_ASSERT_UINT16_WITHIN(6, 500, r.m().valves[0].actual);
+    r.stm->board.v[0].x -= 0.05; /* slipped without being counted */
+    TEST_ASSERT_TRUE(r.client.reference(1u << 0, VDM_REF_CLOSE));
+    r.runMs(2u * 60u * 1000u);
+    TEST_ASSERT_TRUE(logHas(r, "valve 1 at the closing endstop"));
+    bool found = false;
+    for (uint8_t i = 0; i < r.m().log_count; i++) {
+        const char *d = strstr(r.m().log[i].text, "drift ");
+        if (d != nullptr) {
+            long drift = strtol(d + 6, nullptr, 10);
+            TEST_ASSERT_INT32_WITHIN(20, -250, drift); /* 5 % of the 5000-pulse close stroke */
+            found = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found);
+    TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.stm->board.v[0].x); /* back at the target */
+}
+
+static void test_early_endstop_is_logged_once(void)
+{
+    Rig r;
+    r.client.setTarget(0, 500);
+    r.runMs(5u * 60u * 1000u);
+    r.stm->board.v[0].x -= 0.10; /* really 10 % more closed */
+    TEST_ASSERT_TRUE(r.client.reference(1u << 0, VDM_REF_CLOSE));
+    r.runMs(2u * 60u * 1000u);
+    TEST_ASSERT_TRUE(logHas(r, "far too early, checking again"));
+    TEST_ASSERT_TRUE(logHas(r, "valve 1: closing endstop confirmed"));
+    TEST_ASSERT_DOUBLE_WITHIN(0.006, 0.5, r.stm->board.v[0].x);
+}
+
 static void test_suspend_for_update(void)
 {
     Rig r;
@@ -423,6 +604,9 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_handshake_and_initial_data);
     RUN_TEST(test_target_via_link);
+    RUN_TEST(test_detail_follows_calibration);
+    RUN_TEST(test_capture_via_link);
+    RUN_TEST(test_raw_request);
     RUN_TEST(test_noisy_wire);
     RUN_TEST(test_stm_reboot_resends_targets);
     RUN_TEST(test_silent_stm_requests_hard_reset);
@@ -431,6 +615,8 @@ int main(void)
     RUN_TEST(test_pause_link_triggers_failsafe);
     RUN_TEST(test_failsafe_with_esp_restart_restores_targets);
     RUN_TEST(test_unplug_and_replug_are_logged);
+    RUN_TEST(test_reference_run_logs_the_drift);
+    RUN_TEST(test_early_endstop_is_logged_once);
     RUN_TEST(test_suspend_for_update);
     return UNITY_END();
 }

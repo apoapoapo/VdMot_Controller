@@ -9,6 +9,7 @@
 #include <ESPmDNS.h>
 #include <ETH.h>
 #include <WiFi.h>
+#include <esp_system.h>
 
 namespace app
 {
@@ -90,6 +91,12 @@ void startWifi()
     espLog(VDM_LOG_INFO, "network: connecting to WiFi %s", g_net.ssid);
     WiFi.mode(g_ap_started ? WIFI_AP_STA : WIFI_STA);
     WiFi.setHostname(hostname());
+    if (esp_reset_reason() == ESP_RST_BROWNOUT) {
+        /* A weak supply (e.g. a USB serial adapter) browns out on the
+         * transmit peaks; lower power keeps the ESP32 out of a reset loop. */
+        WiFi.setTxPower(WIFI_POWER_8_5dBm);
+        espLog(VDM_LOG_WARN, "network: brown-out reset, WiFi transmit power reduced");
+    }
     if (!g_net.dhcp) {
         WiFi.config(IPAddress(g_net.ip), IPAddress(g_net.gateway), IPAddress(g_net.mask),
                     IPAddress(g_net.dns));

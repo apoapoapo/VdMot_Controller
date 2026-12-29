@@ -115,11 +115,17 @@ void test_round_trip()
     TEST_ASSERT_EQUAL_STRING("s2", cfg.zones[0].info_sources[0]);
     TEST_ASSERT_EQUAL(10, cfg.valves[0].min_pct);
     TEST_ASSERT_EQUAL_STRING("Channel 3", cfg.valves[2].name);
+    TEST_ASSERT_EQUAL(0, cfg.valves[0].stroke_lo_pct);
+    TEST_ASSERT_EQUAL(100, cfg.valves[0].stroke_hi_pct);
+    cfg.valves[1].stroke_lo_pct = 15;
+    cfg.valves[1].stroke_hi_pct = 70;
 
     std::string t = text(cfg, true);
     TEST_ASSERT_TRUE_MESSAGE(parse(t.c_str(), cfg2), err);
     TEST_ASSERT_EQUAL_STRING(t.c_str(), text(cfg2, true).c_str());
     TEST_ASSERT_EQUAL_STRING("secret", cfg2.device.web_pwd);
+    TEST_ASSERT_EQUAL(15, cfg2.valves[1].stroke_lo_pct);
+    TEST_ASSERT_EQUAL(70, cfg2.valves[1].stroke_hi_pct);
 }
 
 void test_secrets_are_hidden()
@@ -152,6 +158,8 @@ void test_validation()
         {R"({"valves":[{"zone":"z4"}]})", "unknown zone"},
         {R"({"valves":[{"min_pct":50,"max_pct":40}]})", "minimum"},
         {R"({"valves":[{"min_pct":"10"}]})", "number"},
+        {R"({"valves":[{"stroke_lo_pct":60,"stroke_hi_pct":65}]})", "flow range"},
+        {R"({"valves":[{"stroke_lo_pct":95}]})", "stroke_lo_pct"},
         {R"({"flow":{"min_total_pct":5000}})", "min_total_pct"},
         {R"({"device":{"name":""}})", "name"},
         {R"({"network":{"dhcp":false}})", "static"},

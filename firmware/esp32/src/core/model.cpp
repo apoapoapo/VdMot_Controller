@@ -41,4 +41,17 @@ void Model::addLog(uint32_t ms, uint8_t level, const char *text, size_t len)
     e.text[len] = '\0';
 }
 
+void Model::addMove(uint32_t ms, const vdm_evt_move_t &m)
+{
+    uint8_t idx = static_cast<uint8_t>((move_head + move_count) % kMoveLogSize);
+    if (move_count == kMoveLogSize) {
+        move_head = static_cast<uint8_t>((move_head + 1u) % kMoveLogSize);
+    } else {
+        move_count++;
+    }
+    moves[idx].ms = ms;
+    moves[idx].m = m;
+    move_seq++;
+}
+
 } // namespace vdm
