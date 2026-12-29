@@ -65,3 +65,10 @@ B-sample integration: ![-](./b-sample_1.png "b-sample integration")
 - only small rework needed, 2 mm cutback for RJ11 needed
 
 housing: ![-](./housing.png "housing")
+
+A 3D-printable alternative (base, lid and optional DIN rail clip) is in
+[enclosure/](./enclosure/README.md).
+
+## XH connector board
+A perfboard that distributes the 1-Wire bus to 3-pin XH connectors, and a
+3D-printable enclosure for it: [xh_connector_board/](./xh_connector_board/README.md).
